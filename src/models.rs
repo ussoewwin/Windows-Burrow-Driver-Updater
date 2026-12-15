@@ -32,11 +32,15 @@ pub enum UpdateSource {
 }
 
 impl UpdateSource {
-    pub fn label(&self) -> String {
+    pub fn label(&self, lang: crate::i18n::Lang) -> String {
         match self {
             UpdateSource::WindowsUpdate => "Windows Update".to_string(),
             UpdateSource::MicrosoftCatalog => "MS Update Catalog".to_string(),
-            UpdateSource::VendorOfficial(vendor) => format!("{vendor} 公式"),
+            UpdateSource::VendorOfficial(vendor) => crate::i18n::tf(
+                lang,
+                "SourceVendorOfficialFmt",
+                &[crate::i18n::Arg::from(vendor.as_str())],
+            ),
         }
     }
 }

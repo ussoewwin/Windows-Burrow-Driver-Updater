@@ -27,7 +27,7 @@ fn load_app_icon() -> egui::IconData {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("DriverUpdater 1.0")
+            .with_title(format!("DriverUpdater {}", env!("CARGO_PKG_VERSION")))
             .with_icon(Arc::new(load_app_icon()))
             .with_decorations(false)
             .with_inner_size([980.0, 630.0])

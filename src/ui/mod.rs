@@ -10,6 +10,7 @@ use crate::models::{
     GameRuntime, GhostDevice, HistoryAction, HvciDriverIssue, MissingDllItem, RestorePointEntry,
     RuntimeStatus, SystemSummary, UpdateHistoryEntry,
 };
+use crate::i18n::{t, tf, Arg};
 use crate::runtimes;
 use crate::tools;
 use crate::utils;
@@ -136,6 +137,8 @@ pub struct DriverUpdaterApp {
     pub show_history_modal: bool,
     pub toast_message: Option<(String, bool)>,
     pub has_scanned_once: bool,
+    pub scan_active: bool,
+    pub batch_install_active: bool,
     pub logo_texture: egui::TextureHandle,
 }
 
@@ -189,6 +192,8 @@ impl DriverUpdaterApp {
             show_history_modal: false,
             toast_message: None,
             has_scanned_once: false,
+            scan_active: false,
+            batch_install_active: false,
             logo_texture,
         };
 
@@ -265,10 +270,12 @@ impl DriverUpdaterApp {
         if self.is_busy {
             return;
         }
+        let lang = self.lang();
         self.is_busy = true;
+        self.scan_active = true;
         self.progress = 0.05;
-        self.busy_title = "スキャン中...".to_string();
-        self.busy_detail = "ローカルのドライバーとデバイスを検出しています...".to_string();
+        self.busy_title = t(lang, "ScanTitle").to_string();
+        self.busy_detail = t(lang, "ScanInitialDetail").to_string();
         self.cancel_flag.store(false, Ordering::Relaxed);
 
         let tx = self.tx.clone();
@@ -278,8 +285,8 @@ impl DriverUpdaterApp {
         thread::spawn(move || {
             let _ = tx.send(WorkerEvent::Progress {
                 progress: 0.08,
-                title: "スキャン中...".to_string(),
-                detail: "PnP デバイスと署名済みドライバーを列挙中...".to_string(),
+                title: t(lang, "ScanTitle").to_string(),
+                detail: t(lang, "ScanEnumerateDetail").to_string(),
             });
 
             let mut drivers = match driver_scanner::scan_local_drivers(&cfg) {
@@ -296,16 +303,16 @@ impl DriverUpdaterApp {
 
             let _ = tx.send(WorkerEvent::Progress {
                 progress: 0.14,
-                title: "スキャン中...".to_string(),
-                detail: "ゲームドライバー / ランタイムを検査中...".to_string(),
+                title: t(lang, "ScanTitle").to_string(),
+                detail: t(lang, "ScanRuntimeDetail").to_string(),
             });
-            let runtimes = runtimes::scan_game_runtimes();
+            let runtimes = runtimes::scan_game_runtimes(lang);
 
             let tx_prog = tx.clone();
-            catalog::check_updates_for_drivers(&mut drivers, &cfg, &cancel, move |p, msg| {
+            catalog::check_updates_for_drivers(&mut drivers, &cfg, &cancel, lang, move |p, msg| {
                 let _ = tx_prog.send(WorkerEvent::Progress {
                     progress: p,
-                    title: "スキャン中...".to_string(),
+                    title: t(lang, "ScanTitle").to_string(),
                     detail: msg,
                 });
             });
@@ -328,10 +335,15 @@ impl DriverUpdaterApp {
         drv.status = DriverStatus::Installing;
         let drv_clone = drv.clone();
 
+        let lang = self.lang();
         self.is_busy = true;
         self.progress = 0.05;
-        self.busy_title = "ダウンロード中...".to_string();
-        self.busy_detail = format!("{} を準備中...", drv_clone.device_name);
+        self.busy_title = t(lang, "DownloadTitle").to_string();
+        self.busy_detail = tf(
+            lang,
+            "PreparingFmt",
+            &[Arg::from(drv_clone.device_name.as_str())],
+        );
         self.cancel_flag.store(false, Ordering::Relaxed);
 
         let tx = self.tx.clone();
@@ -342,18 +354,18 @@ impl DriverUpdaterApp {
             if cfg.auto_restore_point {
                 let _ = tx.send(WorkerEvent::Progress {
                     progress: 0.05,
-                    title: "復元ポイントを作成中...".to_string(),
-                    detail: "システムの復元ポイントを作成しています...".to_string(),
+                    title: t(lang, "RestorePointTitle").to_string(),
+                    detail: t(lang, "RestorePointDetail").to_string(),
                 });
-                let _ = backup::create_system_restore_point("DriverUpdater 自動復元ポイント");
+                let _ = backup::create_system_restore_point(t(lang, "RestorePointAutoName"));
             }
 
             let tx_p = tx.clone();
             let res = installer::install_driver_update(&drv_clone, &cfg, &cancel, move |p, msg| {
                 let title = if p < 0.65 {
-                    "ダウンロード中..."
+                    t(lang, "DownloadTitle")
                 } else {
-                    "インストール中..."
+                    t(lang, "InstallTitle")
                 };
                 let _ = tx_p.send(WorkerEvent::Progress {
                     progress: p,
@@ -380,15 +392,17 @@ impl DriverUpdaterApp {
             .cloned()
             .collect();
 
+        let lang = self.lang();
         if targets.is_empty() {
-            self.toast_message = Some(("更新可能なドライバーはありません".to_string(), false));
+            self.toast_message = Some((t(lang, "NoOutdatedToast").to_string(), false));
             return;
         }
 
         self.is_busy = true;
+        self.batch_install_active = true;
         self.progress = 0.02;
-        self.busy_title = "一括更新中...".to_string();
-        self.busy_detail = "初期化中...".to_string();
+        self.busy_title = t(lang, "BatchTitle").to_string();
+        self.busy_detail = t(lang, "BatchInitDetail").to_string();
         self.cancel_flag.store(false, Ordering::Relaxed);
 
         let tx = self.tx.clone();
@@ -399,18 +413,18 @@ impl DriverUpdaterApp {
             if cfg.auto_restore_point {
                 let _ = tx.send(WorkerEvent::Progress {
                     progress: 0.03,
-                    title: "復元ポイントを作成中...".to_string(),
-                    detail: "安全のためシステムの復元ポイントを作成中...".to_string(),
+                    title: t(lang, "RestorePointTitle").to_string(),
+                    detail: t(lang, "RestorePointSafetyDetail").to_string(),
                 });
-                let _ = backup::create_system_restore_point("DriverUpdater 一括更新前");
+                let _ = backup::create_system_restore_point(t(lang, "RestorePointBatchName"));
             }
             if cfg.auto_backup_before_update {
                 let _ = tx.send(WorkerEvent::Progress {
                     progress: 0.08,
-                    title: "ドライバーをバックアップ中...".to_string(),
-                    detail: "更新前に現行ドライバーをバックアップ中...".to_string(),
+                    title: t(lang, "BackupDriversTitle").to_string(),
+                    detail: t(lang, "BackupDriversDetail").to_string(),
                 });
-                let _ = backup::create_driver_backup(&cfg.backup_dir, "一括更新前の自動バックアップ");
+                let _ = backup::create_driver_backup(&cfg.backup_dir, t(lang, "AutoBackupNote"));
             }
 
             let total = targets.len();
@@ -427,7 +441,11 @@ impl DriverUpdaterApp {
                 let res = installer::install_driver_update(&drv, &cfg, &cancel, move |p, msg| {
                     let _ = tx_p.send(WorkerEvent::Progress {
                         progress: (base + p * span).clamp(0.0, 1.0),
-                        title: format!("アップデート中 ({}/{})...", idx + 1, total),
+                        title: tf(
+                            lang,
+                            "BatchUpdatingFmt",
+                            &[Arg::from(idx + 1), Arg::from(total)],
+                        ),
                         detail: msg,
                     });
                 });
@@ -458,10 +476,11 @@ impl DriverUpdaterApp {
             rt.status = RuntimeStatus::Installing;
         }
 
+        let lang = self.lang();
         self.is_busy = true;
         self.progress = 0.25;
-        self.busy_title = "ダウンロード中...".to_string();
-        self.busy_detail = format!("{name} をインストール / 更新中...");
+        self.busy_title = t(lang, "DownloadTitle").to_string();
+        self.busy_detail = tf(lang, "RuntimeInstallDetailFmt", &[Arg::from(name.as_str())]);
         self.cancel_flag.store(false, Ordering::Relaxed);
 
         let tx = self.tx.clone();
@@ -478,7 +497,7 @@ impl DriverUpdaterApp {
 
     pub fn stop_current_task(&mut self) {
         self.cancel_flag.store(true, Ordering::Relaxed);
-        self.busy_detail = "停止リクエストを送信しました...".to_string();
+        self.busy_detail = t(self.lang(), "StopRequested").to_string();
     }
 
     pub fn toggle_ignore_driver(&mut self, device_id: &str) {
@@ -560,6 +579,7 @@ impl DriverUpdaterApp {
                     error,
                 } => {
                     self.is_busy = false;
+                    self.scan_active = false;
                     self.progress = 1.0;
                     if let Some(err) = error {
                         self.toast_message = Some((err, true));
@@ -572,13 +592,14 @@ impl DriverUpdaterApp {
                     }
                 }
                 WorkerEvent::DriverInstallFinished { device_id, result } => {
+                    let lang = self.lang();
                     let mut history_entry: Option<UpdateHistoryEntry> = None;
                     if let Some(drv) = self.drivers.iter_mut().find(|d| d.device_id == device_id) {
                         match &result {
                             Ok(msg) => {
                                 let old_ver = drv.driver_version.clone();
                                 let (new_ver, src) = if let Some(u) = &drv.update {
-                                    (u.version.clone(), u.source.label())
+                                    (u.version.clone(), u.source.label(lang))
                                 } else {
                                     (drv.driver_version.clone(), "Windows Update".to_string())
                                 };
@@ -615,9 +636,7 @@ impl DriverUpdaterApp {
                     if let Some(entry) = history_entry {
                         self.record_history(entry);
                     }
-                    if !self.busy_title.starts_with("アップデート中")
-                        && !self.busy_title.starts_with("一括更新")
-                    {
+                    if !self.batch_install_active {
                         self.is_busy = false;
                         match result {
                             Ok(msg) => {
@@ -632,11 +651,14 @@ impl DriverUpdaterApp {
                 }
                 WorkerEvent::BatchInstallFinished { updated, failed } => {
                     self.is_busy = false;
+                    self.batch_install_active = false;
                     self.progress = 1.0;
-                    self.toast_message = Some((
-                        format!("一括更新完了: 成功 {updated}件 / 失敗 {failed}件"),
-                        failed > 0,
-                    ));
+                    let msg = tf(
+                        self.lang(),
+                        "BatchDoneFmt",
+                        &[Arg::from(updated), Arg::from(failed)],
+                    );
+                    self.toast_message = Some((msg, failed > 0));
                 }
                 WorkerEvent::RuntimeInstallFinished { runtime_id, result } => {
                     self.is_busy = false;
@@ -688,7 +710,7 @@ impl DriverUpdaterApp {
                     devices,
                     clear_busy,
                 } => {
-                    if clear_busy && !self.busy_title.starts_with("スキャン") {
+                    if clear_busy && !self.scan_active {
                         self.is_busy = false;
                     }
                     self.ghost_devices = devices;

@@ -45,7 +45,11 @@ pub fn render_sidebar(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("DriverUpdater").size(14.5).strong().color(TEXT_PRIMARY));
-                    ui.label(RichText::new("v1.0  Open Source").size(10.0).color(TEXT_SECONDARY));
+                    ui.label(
+                        RichText::new(format!("v{}  {}", env!("CARGO_PKG_VERSION"), t(lang, "OpenSource")))
+                            .size(10.0)
+                            .color(TEXT_SECONDARY),
+                    );
                 });
             });
 
@@ -473,7 +477,7 @@ pub fn render_scan_home(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                     kpi_card(
                         ui,
                         card_w,
-                        "DLL / Runtime",
+                        t(lang, "KpiDllRuntime"),
                         format!(
                             "{}/{}",
                             app.missing_dlls.iter().filter(|d| d.present).count(),
@@ -1201,7 +1205,7 @@ fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &mut cols[0],
                         "🔌",
                         t(lang, "TileCleanGhost"),
-                        "PnP non-present device cleanup",
+                        t(lang, "SubCleanGhost"),
                         ghost_badge.as_deref(),
                     ) {
                         app.tool_view = ToolSubView::CleanGhostDevices;
@@ -1213,7 +1217,7 @@ fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &mut cols[0],
                         "🖥",
                         t(lang, "TileFixResolution"),
-                        "Display adapter & refresh rate",
+                        t(lang, "SubResolution"),
                         None,
                     ) {
                         app.tool_view = ToolSubView::FixResolution;
@@ -1225,7 +1229,7 @@ fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &mut cols[1],
                         "🔧",
                         t(lang, "TileFixDevErr"),
-                        "ConfigManagerErrorCode diagnostics",
+                        t(lang, "SubDevErr"),
                         None,
                     ) {
                         app.tool_view = ToolSubView::FixDeviceError;
@@ -1266,7 +1270,7 @@ fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &mut cols[0],
                         "💾",
                         t(lang, "TileBackup"),
-                        "pnputil export & System Restore",
+                        t(lang, "SubBackup"),
                         None,
                     ) {
                         app.tool_view = ToolSubView::BackupRestore;
@@ -1277,7 +1281,7 @@ fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &mut cols[0],
                         "📦",
                         t(lang, "TileOffline"),
-                        "Export profile & offline package",
+                        t(lang, "SubOffline"),
                         None,
                     ) {
                         app.tool_view = ToolSubView::OfflineUpdater;
@@ -1287,7 +1291,7 @@ fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &mut cols[1],
                         "🛡",
                         t(lang, "TileHvci"),
-                        "Core Isolation / Memory Integrity",
+                        t(lang, "SubHvci"),
                         None,
                     ) {
                         app.tool_view = ToolSubView::FixIncompatibleDrivers;
@@ -1297,7 +1301,7 @@ fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &mut cols[1],
                         "ⓘ",
                         t(lang, "TileSysInfo"),
-                        "CPU / GPU / RAM / BIOS / Storage",
+                        t(lang, "SubSysInfo"),
                         None,
                     ) {
                         app.tool_view = ToolSubView::SystemInfo;
@@ -1419,12 +1423,13 @@ fn render_tool_backup_restore(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                             let tx = app.tx.clone();
                             app.is_busy = true;
                             thread::spawn(move || {
-                                let res = backup::create_driver_backup(&dir, "Manual Backup");
+                                let res = backup::create_driver_backup(&dir, t(lang, "ManualBackupNote"));
                                 let _ = tx.send(WorkerEvent::Toast {
                                     message: match &res {
-                                        Ok(e) => format!(
-                                            "Backup OK: {} drivers ({:.1} MB)",
-                                            e.driver_count, e.size_mb
+                                        Ok(e) => tf(
+                                            lang,
+                                            "BackupOkFmt",
+                                            &[Arg::from(e.driver_count), Arg::from(e.size_mb)],
                                         ),
                                         Err(e) => e.clone(),
                                     },
@@ -1442,9 +1447,10 @@ fn render_tool_backup_restore(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                             let tx = app.tx.clone();
                             let dir = app.config.backup_dir.clone();
                             thread::spawn(move || {
-                                let res = backup::create_system_restore_point(
-                                    "DriverUpdater Restore Point",
-                                );
+                                let res = backup::create_system_restore_point(t(
+                                    lang,
+                                    "RestorePointManualName",
+                                ));
                                 let _ = tx.send(WorkerEvent::Toast {
                                     message: res.clone().unwrap_or_else(|e| e),
                                     is_error: res.is_err(),
@@ -1763,8 +1769,10 @@ fn render_tool_clean_ghost_devices(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                     clear_busy: true,
                                 });
                                 let _ = tx.send(WorkerEvent::Toast {
-                                    message: format!(
-                                        "Removed: {ok_c} / Failed: {fail_c}"
+                                    message: tf(
+                                        lang,
+                                        "RemovedCountsFmt",
+                                        &[Arg::from(ok_c), Arg::from(fail_c)],
                                     ),
                                     is_error: fail_c > 0 && ok_c == 0,
                                 });
@@ -2232,8 +2240,7 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                         crate::driver_scanner::scan_local_drivers(&cfg)
                                             .unwrap_or_default();
                                     let res = if list.is_empty() {
-                                        Err("ドライバー情報を取得できなかったためエクスポートを中止しました"
-                                            .to_string())
+                                        Err(t(lang, "OfflineExportNoData").to_string())
                                     } else {
                                         tools::export_offline_profile(&list, &path)
                                     };
@@ -2278,10 +2285,11 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                             &mut prof.drivers,
                                             &offline_cfg,
                                             &cancel,
+                                            lang,
                                             |_, _| {},
                                         );
-                                        let mut ok_cnt = 0;
-                                        let mut fail_cnt = 0;
+                                        let mut ok_cnt = 0usize;
+                                        let mut fail_cnt = 0usize;
                                         for d in &prof.drivers {
                                             if d.update.is_some() {
                                                 match installer::download_driver_package_only(
@@ -2293,9 +2301,14 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                             }
                                         }
                                         let _ = tx.send(WorkerEvent::Toast {
-                                            message: format!(
-                                                "Downloaded {ok_cnt} package(s) (Failed: {fail_cnt}) to {}",
-                                                dest.display()
+                                            message: tf(
+                                                lang,
+                                                "DownloadedCountsFmt",
+                                                &[
+                                                    Arg::from(ok_cnt),
+                                                    Arg::from(fail_cnt),
+                                                    Arg::from(dest.display().to_string()),
+                                                ],
                                             ),
                                             is_error: ok_cnt == 0 && fail_cnt > 0,
                                         });
@@ -2372,7 +2385,11 @@ fn render_tool_system_info(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 ui.end_row();
 
                                 ui.label(RichText::new("CPU").color(TEXT_SECONDARY));
-                                ui.label(format!("{} ({} threads)", s.cpu_name, s.cpu_cores));
+                                ui.label(tf(
+                                    lang,
+                                    "SysThreadsFmt",
+                                    &[Arg::from(s.cpu_name.as_str()), Arg::from(s.cpu_cores)],
+                                ));
                                 ui.end_row();
 
                                 ui.label(RichText::new("RAM").color(TEXT_SECONDARY));
@@ -2390,7 +2407,7 @@ fn render_tool_system_info(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 });
                                 ui.end_row();
 
-                                ui.label(RichText::new("Motherboard").color(TEXT_SECONDARY));
+                                ui.label(RichText::new(t(lang, "SysMotherboard")).color(TEXT_SECONDARY));
                                 ui.label(&s.motherboard);
                                 ui.end_row();
 
@@ -2398,7 +2415,7 @@ fn render_tool_system_info(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 ui.label(&s.bios_version);
                                 ui.end_row();
 
-                                ui.label(RichText::new("Storage").color(TEXT_SECONDARY));
+                                ui.label(RichText::new(t(lang, "SysStorage")).color(TEXT_SECONDARY));
                                 ui.label(if s.disks.is_empty() {
                                     "—".to_string()
                                 } else {
@@ -2406,7 +2423,7 @@ fn render_tool_system_info(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 });
                                 ui.end_row();
 
-                                ui.label(RichText::new("Network").color(TEXT_SECONDARY));
+                                ui.label(RichText::new(t(lang, "SysNetwork")).color(TEXT_SECONDARY));
                                 ui.label(if s.network_adapters.is_empty() {
                                     "—".to_string()
                                 } else {
@@ -2556,14 +2573,19 @@ pub fn render_settings_tab(app: &mut DriverUpdaterApp, ui: &mut Ui) {
 
                         ui.add_space(12.0);
                         ui.label(
-                            RichText::new(format!("Backup: {}", app.config.backup_dir.display()))
+                            RichText::new(tf(
+                                lang,
+                                "SetBackupDirFmt",
+                                &[Arg::from(app.config.backup_dir.display().to_string())],
+                            ))
                                 .size(12.0)
                                 .color(TEXT_SECONDARY),
                         );
                         ui.label(
-                            RichText::new(format!(
-                                "Downloads: {}",
-                                app.config.download_dir.display()
+                            RichText::new(tf(
+                                lang,
+                                "SetDownloadDirFmt",
+                                &[Arg::from(app.config.download_dir.display().to_string())],
                             ))
                             .size(12.0)
                             .color(TEXT_SECONDARY),
@@ -2788,7 +2810,7 @@ fn render_driver_row(
                                         drv.driver_date,
                                         upd.version,
                                         upd.date,
-                                        upd.source.label()
+                                        upd.source.label(lang)
                                     ))
                                     .size(11.0)
                                     .color(ACCENT_AMBER),
@@ -3026,28 +3048,28 @@ pub fn render_driver_detail_modal(app: &mut DriverUpdaterApp, ctx: &egui::Contex
             .striped(true)
             .num_columns(2)
             .show(ui, |ui| {
-                ui.label("Class");
+                ui.label(t(lang, "DrvClass"));
                 ui.label(&drv.device_class);
                 ui.end_row();
-                ui.label("Provider");
+                ui.label(t(lang, "DrvProvider"));
                 ui.label(&drv.provider);
                 ui.end_row();
-                ui.label("Version");
+                ui.label(t(lang, "DrvVersion"));
                 ui.label(&drv.driver_version);
                 ui.end_row();
-                ui.label("Date");
+                ui.label(t(lang, "DrvDate"));
                 ui.label(&drv.driver_date);
                 ui.end_row();
                 ui.label("INF");
                 ui.label(&drv.inf_name);
                 ui.end_row();
-                ui.label("Signed");
-                ui.label(if drv.is_signed { "Yes" } else { "No" });
+                ui.label(t(lang, "DrvSigned"));
+                ui.label(if drv.is_signed { t(lang, "DrvYes") } else { t(lang, "DrvNo") });
                 ui.end_row();
-                ui.label("Device ID");
+                ui.label(t(lang, "DrvDeviceId"));
                 ui.label(&drv.device_id);
                 ui.end_row();
-                ui.label("Hardware IDs");
+                ui.label(t(lang, "DrvHardwareIds"));
                 ui.label(drv.hardware_ids.join("\n"));
                 ui.end_row();
             });

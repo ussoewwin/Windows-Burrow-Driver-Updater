@@ -1,3 +1,4 @@
+use crate::i18n::{t, Lang};
 use crate::models::{GameRuntime, RuntimeStatus};
 use crate::utils::run_hidden_command;
 use winreg::enums::*;
@@ -7,9 +8,9 @@ struct RuntimeDef {
     id: &'static str,
     name: &'static str,
     winget_id: &'static str,
-    category: &'static str,
+    category_key: &'static str,
     match_keywords: &'static [&'static str],
-    description: &'static str,
+    description_key: &'static str,
 }
 
 const RUNTIME_CATALOG: &[RuntimeDef] = &[
@@ -17,102 +18,102 @@ const RUNTIME_CATALOG: &[RuntimeDef] = &[
         id: "vcredist_x64",
         name: "Microsoft Visual C++ 2015-2022 Redistributable (x64)",
         winget_id: "Microsoft.VCRedist.2015+.x64",
-        category: "C++ ランタイム",
+        category_key: "RtCatCpp",
         match_keywords: &["visual c++ 2015", "visual c++ 2022", "x64"],
-        description: "多くの最新PCゲーム・アプリで必須の64bit C++ランタイム",
+        description_key: "RtDescVcRedistX64",
     },
     RuntimeDef {
         id: "vcredist_x86",
         name: "Microsoft Visual C++ 2015-2022 Redistributable (x86)",
         winget_id: "Microsoft.VCRedist.2015+.x86",
-        category: "C++ ランタイム",
+        category_key: "RtCatCpp",
         match_keywords: &["visual c++ 2015", "visual c++ 2022", "x86"],
-        description: "32bitゲーム・ランチャーで必要なC++ランタイム",
+        description_key: "RtDescVcRedistX86",
     },
     RuntimeDef {
         id: "directx",
         name: "Microsoft DirectX End-User Runtime",
         winget_id: "Microsoft.DirectX",
-        category: "グラフィックス",
+        category_key: "RtCatGraphics",
         match_keywords: &["directx"],
-        description: "DirectX 9/10/11 世代ゲームの必須DLL群 (d3dx9/xinput/xaudio)",
+        description_key: "RtDescDirectx",
     },
     RuntimeDef {
         id: "dotnet8_desktop",
         name: "Microsoft .NET 8 Desktop Runtime (x64)",
         winget_id: "Microsoft.DotNet.DesktopRuntime.8",
-        category: ".NET ランタイム",
+        category_key: "RtCatDotnet",
         match_keywords: &[".net windows desktop runtime - 8", ".net desktop runtime 8"],
-        description: "モダンなWindowsツール・ゲームMODマネージャー用ランタイム",
+        description_key: "RtDescDotnet8",
     },
     RuntimeDef {
         id: "dotnet9_desktop",
         name: "Microsoft .NET 9 Desktop Runtime (x64)",
         winget_id: "Microsoft.DotNet.DesktopRuntime.9",
-        category: ".NET ランタイム",
+        category_key: "RtCatDotnet",
         match_keywords: &[".net windows desktop runtime - 9", ".net desktop runtime 9"],
-        description: "最新の .NET 9 デスクトップランタイム",
+        description_key: "RtDescDotnet9",
     },
     RuntimeDef {
         id: "vcredist_2013_x64",
         name: "Microsoft Visual C++ 2013 Redistributable (x64)",
         winget_id: "Microsoft.VCRedist.2013.x64",
-        category: "C++ ランタイム",
+        category_key: "RtCatCpp",
         match_keywords: &["visual c++ 2013", "x64"],
-        description: "2013世代PCゲーム・ツールで必要な64bit C++ランタイム",
+        description_key: "RtDescVcRedist2013X64",
     },
     RuntimeDef {
         id: "vcredist_2013_x86",
         name: "Microsoft Visual C++ 2013 Redistributable (x86)",
         winget_id: "Microsoft.VCRedist.2013.x86",
-        category: "C++ ランタイム",
+        category_key: "RtCatCpp",
         match_keywords: &["visual c++ 2013", "x86"],
-        description: "2013世代32bitゲーム向け C++ランタイム",
+        description_key: "RtDescVcRedist2013X86",
     },
     RuntimeDef {
         id: "jdk_25",
         name: "Java Development Kit 25 (64-bit)",
         winget_id: "Oracle.JDK.25",
-        category: "Java ランタイム",
+        category_key: "RtCatJava",
         match_keywords: &["jdk 25", "development kit 25", "java 25", "temurin 25", "openjdk 25"],
-        description: "最新 Java 25 ランタイム / 開発キット (64-bit)",
+        description_key: "RtDescJdk25",
     },
     RuntimeDef {
         id: "jdk_21",
         name: "Java Development Kit 21 LTS (Temurin)",
         winget_id: "EclipseAdoptium.Temurin.21.JDK",
-        category: "Java ランタイム",
+        category_key: "RtCatJava",
         match_keywords: &["jdk 21", "temurin 21", "openjdk 21"],
-        description: "Minecraft や Java ベースゲーム向け LTS ランタイム",
+        description_key: "RtDescJdk21",
     },
     RuntimeDef {
         id: "vulkan",
         name: "Vulkan Runtime Libraries",
         winget_id: "KhronosGroup.VulkanSDK",
-        category: "グラフィックス",
+        category_key: "RtCatGraphics",
         match_keywords: &["vulkan run time", "vulkan runtime", "vulkan sdk"],
-        description: "Vulkan API 対応ゲーム向けグラフィックスランタイム",
+        description_key: "RtDescVulkan",
     },
     RuntimeDef {
         id: "openal",
         name: "OpenAL Audio Runtime",
         winget_id: "CreativeTechnology.OpenAL",
-        category: "オーディオ",
+        category_key: "RtCatAudio",
         match_keywords: &["openal"],
-        description: "3Dオーディオ対応ゲーム向け OpenAL ライブラリ",
+        description_key: "RtDescOpenal",
     },
     RuntimeDef {
         id: "physx",
         name: "NVIDIA PhysX System Software",
         winget_id: "Nvidia.PhysX",
-        category: "物理演算",
+        category_key: "RtCatPhysics",
         match_keywords: &["physx"],
-        description: "PhysX 物理エンジン採用ゲーム用ランタイム",
+        description_key: "RtDescPhysx",
     },
 ];
 
 /// Scan installed game runtimes via Windows Registry + winget upgrade check.
-pub fn scan_game_runtimes() -> Vec<GameRuntime> {
+pub fn scan_game_runtimes(lang: Lang) -> Vec<GameRuntime> {
     let installed_apps = read_installed_programs_from_registry();
     let winget_upgrades = query_winget_upgrades();
 
@@ -147,11 +148,11 @@ pub fn scan_game_runtimes() -> Vec<GameRuntime> {
                 id: def.id.to_string(),
                 name: def.name.to_string(),
                 winget_id: def.winget_id.to_string(),
-                category: def.category.to_string(),
+                category: t(lang, def.category_key).to_string(),
                 installed_version,
                 latest_hint,
                 status,
-                description: def.description.to_string(),
+                description: t(lang, def.description_key).to_string(),
             }
         })
         .collect()

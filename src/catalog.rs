@@ -1,4 +1,5 @@
 use crate::models::{AppConfig, DriverInfo, DriverStatus, DriverUpdateCandidate, UpdateSource};
+use crate::i18n::{t, tf, Arg, Lang};
 use crate::utils::{compare_versions, normalize_driver_date, run_powershell};
 use regex::Regex;
 use reqwest::blocking::Client;
@@ -476,13 +477,14 @@ pub fn check_updates_for_drivers<F>(
     drivers: &mut [DriverInfo],
     config: &AppConfig,
     cancel: &Arc<AtomicBool>,
+    lang: Lang,
     mut on_progress: F,
 ) where
     F: FnMut(f32, String),
 {
     // 1. Windows Update Agent (native COM, strict HWID match)
     if config.use_windows_update && !cancel.load(AtomicOrdering::Relaxed) {
-        on_progress(0.10, "Windows Update (COM) から公式ドライバーを検索中...".to_string());
+        on_progress(0.10, t(lang, "ScanWuaSearching").to_string());
         if let Ok(wua_list) = search_windows_update_drivers() {
             for (cand_hwids, candidate) in wua_list {
                 for drv in drivers.iter_mut() {
@@ -501,14 +503,14 @@ pub fn check_updates_for_drivers<F>(
     let client = match build_http_client() {
         Ok(c) => Arc::new(c),
         Err(_) => {
-            on_progress(1.0, "スキャン完了".to_string());
+            on_progress(1.0, t(lang, "ScanComplete").to_string());
             return;
         }
     };
 
     // 2. Third-party Vendor Official APIs (NVIDIA GPU, etc.)
     if config.use_vendor_official && !cancel.load(AtomicOrdering::Relaxed) {
-        on_progress(0.18, "サードパーティベンダー公式API (NVIDIA等) を照合中...".to_string());
+        on_progress(0.18, t(lang, "ScanVendorChecking").to_string());
         for drv in drivers.iter_mut() {
             if drv.status == DriverStatus::Ignored || cancel.load(AtomicOrdering::Relaxed) {
                 continue;
@@ -599,7 +601,11 @@ pub fn check_updates_for_drivers<F>(
                 let prog = 0.22 + 0.75 * (done as f32 / total as f32);
                 on_progress(
                     prog,
-                    format!("サードパーティ機器照合中 ({done}/{total}): {q_str}"),
+                    tf(
+                        lang,
+                        "ScanCatalogProgressFmt",
+                        &[Arg::from(done), Arg::from(total), Arg::from(q_str.as_str())],
+                    ),
                 );
                 if done >= total || cancel.load(AtomicOrdering::Relaxed) {
                     break;
@@ -642,7 +648,7 @@ pub fn check_updates_for_drivers<F>(
         }
     }
 
-    on_progress(1.0, "スキャン完了".to_string());
+    on_progress(1.0, t(lang, "ScanComplete").to_string());
 }
 
 fn is_generic_microsoft_system_device(class: &str, provider: &str) -> bool {

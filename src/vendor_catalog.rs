@@ -101,6 +101,10 @@ pub fn query_vendor_official_update(
         return query_nvidia_official_driver(client, drv, whql_only);
     }
 
+    if is_amd_gpu(drv) {
+        return query_amd_official_driver(client, drv, whql_only);
+    }
+
     None
 }
 
@@ -216,4 +220,213 @@ fn windows_ver_to_nvidia_short(win_ver: &str) -> String {
         }
     }
     win_ver.to_string()
+}
+
+fn is_amd_gpu(drv: &DriverInfo) -> bool {
+    if !drv.device_class.eq_ignore_ascii_case("Display") {
+        return false;
+    }
+    let prov = drv.provider.to_ascii_uppercase();
+    prov.contains("AMD")
+        || prov.contains("ADVANCED MICRO DEVICES")
+        || drv
+            .hardware_ids
+            .iter()
+            .any(|h| h.to_ascii_uppercase().contains("VEN_1002"))
+}
+
+/// Legacy GCN/RDNA1-era discrete cards (RX 400/500, R7/R9, Vega, FirePro, Radeon PRO WX)
+/// use a separate driver branch and are not covered by the main Adrenalin release notes.
+fn is_legacy_amd_gpu_name(device_name: &str) -> bool {
+    let n = device_name.to_ascii_uppercase().replace("(TM)", " ");
+    if n.contains("VEGA") || n.contains("FIREPRO") || n.contains("RADEON PRO WX") {
+        return true;
+    }
+    let legacy_rx = Regex::new(r"\bRX\s*[45]\d{2}\b").unwrap();
+    let legacy_r = Regex::new(r"\bRADEON\b.*\bR[579]\b").unwrap();
+    legacy_rx.is_match(&n) || legacy_r.is_match(&n)
+}
+
+struct AmdLatestRelease {
+    release: String,
+    date: String,
+    driver_versions: Vec<String>,
+    download_url: Option<String>,
+    whql: bool,
+}
+
+fn fetch_text(client: &Client, url: &str) -> Option<String> {
+    let resp = client.get(url).send().ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.text().ok()
+}
+
+fn parse_amd_latest(drivers_html: &str, notes_html: &str) -> Option<AmdLatestRelease> {
+    let file_re = Regex::new(
+        r"amd-software-adrenalin-edition-(\d+(?:\.\d+)+)-minimalsetup-(\d{2})(\d{2})(\d{2})_web\.exe",
+    )
+    .ok()?;
+    let caps = file_re.captures(drivers_html)?;
+    let release = caps.get(1)?.as_str().to_string();
+    let date = format!("20{}/{}/{}", &caps[2], &caps[3], &caps[4]);
+
+    let ver_re = Regex::new(r"Windows Driver Store Version ([0-9]+(?:\.[0-9]+){3})").ok()?;
+    let mut driver_versions: Vec<String> = Vec::new();
+    for c in ver_re.captures_iter(notes_html) {
+        if let Some(m) = c.get(1) {
+            let v = m.as_str().to_string();
+            if !driver_versions.contains(&v) {
+                driver_versions.push(v);
+            }
+        }
+    }
+    if driver_versions.is_empty() {
+        return None;
+    }
+
+    let dl_re = Regex::new(r#"https://drivers\.amd\.com/[^"'<>\s]+\.exe"#).ok()?;
+    let download_url = dl_re.find(notes_html).map(|m| m.as_str().to_string());
+    let whql = !notes_html.contains("Optional Driver");
+    Some(AmdLatestRelease {
+        release,
+        date,
+        driver_versions,
+        download_url,
+        whql,
+    })
+}
+
+fn fetch_amd_latest_release(client: &Client) -> Option<AmdLatestRelease> {
+    let drivers_html = fetch_text(client, "https://www.amd.com/en/support/download/drivers.html")?;
+    let file_re = Regex::new(
+        r"amd-software-adrenalin-edition-(\d+(?:\.\d+)+)-minimalsetup-(\d{2})(\d{2})(\d{2})_web\.exe",
+    )
+    .ok()?;
+    let caps = file_re.captures(&drivers_html)?;
+    let release = caps.get(1)?.as_str().to_string();
+    let notes_url = format!(
+        "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-{}.html",
+        release.replace('.', "-")
+    );
+    let notes_html = fetch_text(client, &notes_url)?;
+    parse_amd_latest(&drivers_html, &notes_html)
+}
+
+/// Pick the driver-store version from the latest Adrenalin package that is newer than the
+/// installed driver. The package ships multiple branches (e.g. 26.11.2 contains both
+/// 32.0.32029.2010 and 32.0.21045.29003); an installed version that equals any shipped
+/// version is already current for its branch, and otherwise the lowest strictly-newer
+/// version is chosen so a device stays on its own branch.
+fn select_amd_candidate_version(installed: &str, versions: &[String]) -> Option<String> {
+    if versions
+        .iter()
+        .any(|v| compare_versions(v, installed) == Ordering::Equal)
+    {
+        return None;
+    }
+    let mut target: Option<&String> = None;
+    for v in versions {
+        if compare_versions(v, installed) != Ordering::Greater {
+            continue;
+        }
+        target = match target {
+            None => Some(v),
+            Some(prev) => {
+                if compare_versions(v, prev) == Ordering::Less {
+                    Some(v)
+                } else {
+                    Some(prev)
+                }
+            }
+        };
+    }
+    target.cloned()
+}
+
+fn query_amd_official_driver(
+    client: &Client,
+    drv: &DriverInfo,
+    whql_only: bool,
+) -> Option<DriverUpdateCandidate> {
+    if is_legacy_amd_gpu_name(&drv.device_name) {
+        return None;
+    }
+    let installed = drv.driver_version.trim();
+    if installed.is_empty() {
+        return None;
+    }
+    let latest = fetch_amd_latest_release(client)?;
+    if whql_only && !latest.whql {
+        return None;
+    }
+    let target_ver = select_amd_candidate_version(installed, &latest.driver_versions)?;
+    Some(DriverUpdateCandidate {
+        title: format!("AMD Software: Adrenalin Edition {}", latest.release),
+        version: target_ver,
+        date: latest.date,
+        size_str: "—".to_string(),
+        update_id: format!("amd-adrenalin-{}-{}", latest.release, drv.device_id),
+        source: UpdateSource::VendorOfficial("AMD".to_string()),
+        download_urls: latest.download_url.into_iter().collect(),
+        whql_signed: latest.whql,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn latest_versions() -> Vec<String> {
+        vec!["32.0.32029.2010".to_string(), "32.0.21045.29003".to_string()]
+    }
+
+    #[test]
+    fn amd_installed_matching_latest_branch_is_current() {
+        let versions = latest_versions();
+        assert_eq!(select_amd_candidate_version("32.0.21045.29003", &versions), None);
+        assert_eq!(select_amd_candidate_version("32.0.32029.2010", &versions), None);
+    }
+
+    #[test]
+    fn amd_older_version_selects_same_branch_target() {
+        let versions = latest_versions();
+        assert_eq!(
+            select_amd_candidate_version("32.0.21045.26001", &versions).as_deref(),
+            Some("32.0.21045.29003")
+        );
+        assert_eq!(
+            select_amd_candidate_version("32.0.21044.64", &versions).as_deref(),
+            Some("32.0.21045.29003")
+        );
+        assert_eq!(
+            select_amd_candidate_version("32.0.32015.16001", &versions).as_deref(),
+            Some("32.0.32029.2010")
+        );
+    }
+
+    #[test]
+    fn amd_parse_latest_reads_release_date_versions_and_url() {
+        let drivers_html = r#"<a href="https://drivers.amd.com/drivers/installer/26.20/whql/amd-software-adrenalin-edition-26.11.2-minimalsetup-261118_web.exe">x</a>"#;
+        let notes_html = r#"AMD Software: Adrenalin Edition 26.11.2 Driver Version 26.20.29.02 for Windows 10 and Windows 11 (Windows Driver Store Version 32.0.32029.2010). AMD Software: Adrenalin Edition 26.11.2 Driver Version 25.10.45.29 for Windows 10 and Windows 11 (Windows Driver Store Version 32.0.21045.29003). <a href="https://drivers.amd.com/drivers/whql-amd-software-adrenalin-edition-26.11.2-win11-c.exe">"#;
+        let latest = parse_amd_latest(drivers_html, notes_html).unwrap();
+        assert_eq!(latest.release, "26.11.2");
+        assert_eq!(latest.date, "2026/11/18");
+        assert_eq!(latest.driver_versions, latest_versions());
+        assert_eq!(
+            latest.download_url.as_deref(),
+            Some("https://drivers.amd.com/drivers/whql-amd-software-adrenalin-edition-26.11.2-win11-c.exe")
+        );
+        assert!(latest.whql);
+    }
+
+    #[test]
+    fn amd_legacy_names_are_excluded() {
+        assert!(is_legacy_amd_gpu_name("AMD Radeon RX 580 Series"));
+        assert!(is_legacy_amd_gpu_name("AMD Radeon(TM) Vega 8 Graphics"));
+        assert!(!is_legacy_amd_gpu_name("AMD Radeon(TM) Graphics"));
+        assert!(!is_legacy_amd_gpu_name("AMD Radeon RX 7900 XTX"));
+        assert!(!is_legacy_amd_gpu_name("AMD Radeon RX 5700 XT"));
+    }
 }
