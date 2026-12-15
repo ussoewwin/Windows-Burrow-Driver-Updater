@@ -4,6 +4,20 @@ All notable changes to **Windows Driver Updater** will be documented in this fil
 
 ---
 
+## v1.0.2 (2026-12-16)
+
+Localization completeness, version metadata alignment, and AMD official driver detection.
+
+- **Release Notes**: [v1.0.2 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.2)
+
+### Fixes & Improvements
+- **Complete 6-Language Localization**: Filled all missing Simplified Chinese, Traditional Chinese, French, and Spanish translations so all 6 languages cover the same 201 UI keys, and localized hardcoded tool subtitles, system info labels, settings paths, driver detail fields, progress titles, and toast messages.
+- **Language-Independent Busy State**: Replaced title-prefix string checks with explicit `scan_active` / `batch_install_active` state flags so localized titles no longer affect scan or batch-update behavior.
+- **Version Metadata Alignment**: Unified `Cargo.toml`, `Cargo.lock`, `app.manifest`, window title, sidebar version display, and executable version resources to 1.0.1.
+- **AMD Official Driver Detection**: Added AMD vendor official lookup from the latest AMD Software: Adrenalin Edition release notes and drivers page with branch-aware driver-store version comparison, WHQL filtering, and exclusion of legacy Polaris/Vega/RX 400-500 series GPUs.
+
+---
+
 ## v1.0.1 (2026-12-01)
 
 Bug fixes and accuracy improvements across hardware scanning, driver rollback, offline packaging, runtime detection, and vendor API lookup.
