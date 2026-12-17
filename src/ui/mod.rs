@@ -96,6 +96,24 @@ pub enum WorkerEvent {
     HistoryRecorded(UpdateHistoryEntry),
 }
 
+/// Wraps the worker-event channel so every event also wakes the egui event loop.
+/// This lets the UI stay event-driven instead of repainting every frame while busy
+/// (continuous OpenGL SwapBuffers calls can block while the active display driver
+/// is being replaced by a vendor installer).
+#[derive(Clone)]
+pub struct EventSender {
+    tx: Sender<WorkerEvent>,
+    ctx: egui::Context,
+}
+
+impl EventSender {
+    pub fn send(&self, event: WorkerEvent) -> Result<(), mpsc::SendError<WorkerEvent>> {
+        let res = self.tx.send(event);
+        self.ctx.request_repaint();
+        res
+    }
+}
+
 pub struct DriverUpdaterApp {
     pub tab: SidebarTab,
     pub scan_view: ScanSubView,
@@ -123,7 +141,7 @@ pub struct DriverUpdaterApp {
     pub busy_detail: String,
     pub progress: f32,
     pub cancel_flag: Arc<AtomicBool>,
-    pub tx: Sender<WorkerEvent>,
+    pub tx: EventSender,
     pub rx: Receiver<WorkerEvent>,
 
     // UI filters & modals
@@ -152,7 +170,11 @@ impl DriverUpdaterApp {
             cc.egui_ctx
                 .load_texture("brand_logo", logo_img, egui::TextureOptions::LINEAR);
 
-        let (tx, rx) = mpsc::channel();
+        let (tx_raw, rx) = mpsc::channel();
+        let tx = EventSender {
+            tx: tx_raw,
+            ctx: cc.egui_ctx.clone(),
+        };
         let config = utils::load_config();
         let update_history = utils::load_update_history();
         let is_admin = utils::is_elevated();
@@ -763,7 +785,7 @@ impl eframe::App for DriverUpdaterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_events();
 
-        if self.is_busy {
+        if self.is_busy && self.scan_active {
             ctx.request_repaint();
         }
 
@@ -795,7 +817,7 @@ impl eframe::App for DriverUpdaterApp {
         if self.show_history_modal {
             views::render_update_history_modal(self, ctx);
         }
-        if self.is_busy {
+        if self.is_busy && self.scan_active {
             ctx.request_repaint();
         }
     }
