@@ -418,16 +418,25 @@ pub fn render_toast_banner(app: &mut DriverUpdaterApp, ui: &mut Ui, msg: &str, i
     } else {
         Color32::from_rgb(6, 78, 59)
     };
+    let avail_w = ui.available_width();
     egui::Frame::new()
         .fill(bg)
         .inner_margin(egui::Margin::symmetric(18, 8))
         .show(ui, |ui| {
+            ui.set_width((avail_w - 36.0).max(100.0));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(msg).color(Color32::WHITE).size(12.5));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(egui::Button::new("✕").frame(false)).clicked() {
                         app.toast_message = None;
                     }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_max_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(RichText::new(msg).color(Color32::WHITE).size(12.5))
+                                .truncate(),
+                        )
+                        .on_hover_text(msg);
+                    });
                 });
             });
         });

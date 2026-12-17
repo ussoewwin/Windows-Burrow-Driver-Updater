@@ -65,10 +65,15 @@ where
             if cancel.load(Ordering::Relaxed) {
                 return Err("ユーザーによりキャンセルされました".to_string());
             }
+            if filename.to_ascii_lowercase().ends_with(".exe") {
+                ensure_windows_executable(&file_path)?;
+            }
 
             on_progress(0.80, format!("{vendor} 公式インストーラをサイレント実行中..."));
             let args: &[&str] = if vendor.eq_ignore_ascii_case("NVIDIA") {
                 &["-s", "-noreboot", "-noeula"]
+            } else if vendor.eq_ignore_ascii_case("AMD") {
+                &["-INSTALL"]
             } else {
                 &["/S", "/silent", "/quiet", "/norestart"]
             };
@@ -135,6 +140,9 @@ where
             } else {
                 // Silent installer fallback for .exe/.msi
                 on_progress(0.80, format!("インストーラを実行中: {}", filename));
+                if filename.to_ascii_lowercase().ends_with(".exe") {
+                    ensure_windows_executable(&file_path)?;
+                }
                 let (ok, _, err) = run_hidden_command(
                     file_path.to_str().unwrap_or_default(),
                     &["/S", "/silent", "/quiet", "/norestart"],
@@ -160,8 +168,13 @@ where
     F: FnMut(f32),
 {
     let client = build_http_client()?;
-    let mut resp = client
-        .get(url)
+    let mut request = client.get(url);
+    // drivers.amd.com enforces an HTTP Referer check and otherwise returns a
+    // "Download Not Complete" HTML page with HTTP 200 instead of the installer.
+    if url.contains("drivers.amd.com") {
+        request = request.header(reqwest::header::REFERER, "https://www.amd.com/");
+    }
+    let mut resp = request
         .send()
         .map_err(|e| format!("ダウンロード接続失敗: {e}"))?;
 
@@ -242,6 +255,23 @@ fn verify_inf_matches_device(dir: &Path, hardware_ids: &[String]) -> bool {
         }
     }
     !saw_inf
+}
+
+/// Verify that a downloaded `.exe` really starts with the PE/MZ signature.
+/// Some vendor CDNs (e.g. drivers.amd.com without an HTTP Referer) return an HTML
+/// page with HTTP 200, which must not be handed to CreateProcess.
+fn ensure_windows_executable(path: &Path) -> Result<(), String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("ファイルを開けません: {e}"))?;
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic)
+        .map_err(|e| format!("ファイル読み込み失敗: {e}"))?;
+    if &magic != b"MZ" {
+        return Err(
+            "ダウンロードされたファイルが実行ファイルではありません（サーバーがHTML等の応答を返した可能性があります）"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 fn decode_inf_text(bytes: &[u8]) -> String {
