@@ -6,7 +6,7 @@ All notable changes to **Windows Driver Updater** will be documented in this fil
 
 ## v1.0.3 (2026-12-17)
 
-AMD driver update installation reliability and toast banner layout fixes.
+AMD driver update installation reliability, toast banner layout, and UI freeze fixes.
 
 - **Release Notes**: [v1.0.3 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.3)
 
@@ -15,6 +15,7 @@ AMD driver update installation reliability and toast banner layout fixes.
 - **AMD Silent Install Arguments**: Run AMD official installers with `-INSTALL` instead of the generic NSIS-style switches.
 - **Executable Validation**: Verify downloaded `.exe` files start with the `MZ` PE signature before execution and return a clear error when an HTML/error page was saved instead.
 - **Toast Banner Layout**: Constrained the toast banner width and truncated long messages to a single line (full text on hover) so long error paths no longer expand the egui panel width and shift the Scan/Results layout off-screen.
+- **UI Freeze During Display Driver Installation**: Replaced continuous busy-state repainting with event-driven repaints via `EventSender` (wakes egui on every worker event; continuous repaint only during active scans), so OpenGL `SwapBuffers` is not called while the active display driver is being replaced.
 
 ---
 
