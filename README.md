@@ -181,12 +181,53 @@ src/
 ├── backup.rs          # pnputil driver backup/restore & native srclient.dll restore points
 ├── tools.rs           # Audio, Network, PnP Error, Ghost, Display, DLL, HVCI & Offline tools
 ├── i18n.rs            # 6-language localization tables
+├── mcp.rs             # Built-in stdio MCP server for agent control (34 tools)
 ├── utils.rs           # Hidden process runner, elevation check, version & date normalization
 └── ui/
     ├── mod.rs         # Application state & async worker event loop
     ├── theme.rs       # Deep Slate & Electric Cyan theme + CJK font loader
     └── views.rs       # Dashboard, Update List, 2-column Tools Grid & Settings views
 ```
+
+---
+
+## MCP Server (Agent Control)
+
+`DriverUpdater.exe` includes a built-in **Model Context Protocol** server over stdio so agents can inspect and operate the updater programmatically.
+
+```text
+DriverUpdater.exe --mcp
+```
+
+The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `ping`). Every tool returns its result as JSON text content; tool-level failures return `isError: true` with a message instead of crashing the server.
+
+### Client configuration
+
+```json
+{
+  "mcpServers": {
+    "driver-updater": {
+      "command": "C:\path\to\DriverUpdater.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+### Available tools (34)
+
+- **Status & system**: `get_status`, `get_system_summary`
+- **Drivers**: `scan_drivers`, `get_driver_details`, `check_driver_updates`, `install_driver_update`
+- **Runtimes**: `list_runtimes`, `install_runtime`
+- **History & backups**: `get_update_history`, `list_backups`, `create_backup`, `restore_backup`, `delete_backup`, `backup_single_driver`, `rollback_driver`, `uninstall_driver`, `create_restore_point`, `list_restore_points`
+- **Diagnostics & repair**: `list_ghost_devices`, `remove_ghost_device`, `list_error_devices`, `repair_error_device`, `rescan_pnp_devices`, `repair_audio`, `repair_network`, `list_display_modes`, `fix_display`, `check_missing_dlls`, `check_hvci`, `remove_hvci_driver`
+- **Export / offline**: `export_driver_list`, `export_offline_profile`, `import_offline_profile`, `install_offline_packages`
+
+### Elevation model
+
+- The MCP server itself runs with the privileges of the agent host.
+- Read-only tools (`get_status`, `scan_drivers`, `check_driver_updates`, `list_*`, `check_*`, `get_*`, `import_offline_profile`, `export_*`, `delete_backup`) work without elevation.
+- Tools that change drivers, services, backups, restore points or packages require administrator privileges. When the server is not elevated, it launches `DriverUpdater.exe --mcp-elevated <request.json> <response.json>` through a UAC prompt (`Start-Process -Verb RunAs -Wait`), waits for the elevated helper to finish, and returns its JSON result. Drivers, services and config are only modified after the user approves the UAC prompt.
 
 ---
 
@@ -208,7 +249,7 @@ The standalone executable is generated at:
 target\release\DriverUpdater.exe
 ```
 
-> **Note**: `DriverUpdater.exe` embeds a `requireAdministrator` UAC manifest so all driver installation, backup/restore, unplugged device cleanup, and system repair actions work out of the box.
+> **Note**: The GUI requests administrator elevation through UAC at startup so driver installation, backup/restore, unplugged device cleanup, and system repair actions work out of the box. The MCP server mode (`--mcp`) starts without elevation so agent hosts can launch it, and elevates individual privileged tool calls through a UAC-approved helper process.
 
 ---
 

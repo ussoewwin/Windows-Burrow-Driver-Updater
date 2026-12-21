@@ -5,6 +5,7 @@ mod catalog;
 mod driver_scanner;
 mod i18n;
 mod installer;
+mod mcp;
 mod models;
 mod runtimes;
 mod tools;
@@ -25,6 +26,16 @@ fn load_app_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().skip(1).any(|a| a == "--mcp") {
+        std::process::exit(mcp::run());
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--mcp-elevated") {
+        std::process::exit(mcp::run_elevated_helper(&args[(pos + 1)..]));
+    }
+    if !utils::is_elevated() {
+        let _ = utils::relaunch_as_admin();
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("DriverUpdater {}", env!("CARGO_PKG_VERSION")))
