@@ -1836,7 +1836,10 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
                         .inner_margin(10.0)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let text_w = (ui.available_width() - 128.0).max(160.0);
+                                let delete_w =
+                                    label_width(ui, t(lang, "BtnDelete"), 11.5) + 22.0;
+                                let controls_w = delete_w + 6.0 + 34.0 + 10.0;
+                                let text_w = (ui.available_width() - controls_w).max(160.0);
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(text_w, 34.0),
                                     Layout::top_down(Align::Min),
@@ -1851,15 +1854,18 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
                                                 .color(TEXT_PRIMARY),
                                             )
                                             .truncate(),
-                                        );
+                                        )
+                                        .on_hover_text(g.friendly_name.clone());
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&g.instance_id)
                                                     .size(10.5)
-                                                    .color(TEXT_SECONDARY),
+                                                    .color(TEXT_SECONDARY)
+                                                    .family(latin_font_family()),
                                             )
                                             .truncate(),
-                                        );
+                                        )
+                                        .on_hover_text(&g.instance_id);
                                     },
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1871,7 +1877,20 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
                                         &mut ghost_action,
                                     );
                                     ui.add_space(6.0);
-                                    if ui.small_button(t(lang, "BtnDelete")).clicked() {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(t(lang, "BtnDelete"))
+                                                    .size(11.5)
+                                                    .color(TEXT_PRIMARY),
+                                            )
+                                            .fill(BG_PILL)
+                                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                            .corner_radius(CornerRadius::same(6))
+                                            .min_size(Vec2::new(delete_w, 26.0)),
+                                        )
+                                        .clicked()
+                                    {
                                         del_id = Some(g.instance_id.clone());
                                     }
                                 });
@@ -1903,7 +1922,12 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
                                 .inner_margin(10.0)
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        let text_w = (ui.available_width() - 180.0).max(140.0);
+                                        let unignore_lbl = t(lang, "MenuUnignoreGhost");
+                                        let unignore_w =
+                                            label_width(ui, unignore_lbl, 11.5) + 22.0;
+                                        let controls_w = unignore_w + 6.0 + 34.0 + 10.0;
+                                        let text_w =
+                                            (ui.available_width() - controls_w).max(140.0);
                                         ui.allocate_ui_with_layout(
                                             Vec2::new(text_w, 34.0),
                                             Layout::top_down(Align::Min),
@@ -1918,15 +1942,18 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
                                                         .color(TEXT_SECONDARY),
                                                     )
                                                     .truncate(),
-                                                );
+                                                )
+                                                .on_hover_text(&g.friendly_name);
                                                 ui.add(
                                                     egui::Label::new(
                                                         RichText::new(&g.instance_id)
                                                             .size(10.5)
-                                                            .color(TEXT_SECONDARY),
+                                                            .color(TEXT_SECONDARY)
+                                                            .family(latin_font_family()),
                                                     )
                                                     .truncate(),
-                                                );
+                                                )
+                                                .on_hover_text(&g.instance_id);
                                             },
                                         );
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1938,7 +1965,23 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
                                                 &mut ghost_action,
                                             );
                                             ui.add_space(6.0);
-                                            if ui.small_button(t(lang, "MenuUnignoreGhost")).clicked() {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new(unignore_lbl)
+                                                            .size(11.5)
+                                                            .color(TEXT_PRIMARY),
+                                                    )
+                                                    .fill(BG_PILL)
+                                                    .stroke(Stroke::new(
+                                                        1.0_f32,
+                                                        BORDER_SUBTLE,
+                                                    ))
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .min_size(Vec2::new(unignore_w, 26.0)),
+                                                )
+                                                .clicked()
+                                            {
                                                 ghost_action = Some(
                                                     DriverRowAction::ToggleIgnoreGhost(
                                                         g.instance_id.clone(),
@@ -2734,6 +2777,13 @@ fn ghost_to_driver_info(app: &BurrowDriverUpdaterApp, g: &GhostDevice) -> Driver
     }
 }
 
+fn label_width(ui: &Ui, text: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(size), TEXT_PRIMARY)
+        .size()
+        .x
+}
+
 fn render_driver_context_menu(
     ui: &mut Ui,
     lang: Lang,
@@ -2741,7 +2791,14 @@ fn render_driver_context_menu(
     ghost_ignored: Option<bool>,
     row_action: &mut Option<DriverRowAction>,
 ) {
-    ui.menu_button(RichText::new("•••").color(TEXT_SECONDARY), |ui| {
+    egui::menu::menu_custom_button(
+        ui,
+        egui::Button::new(RichText::new("•••").size(13.0).color(TEXT_SECONDARY))
+            .fill(BG_PILL)
+            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .corner_radius(CornerRadius::same(6))
+            .min_size(Vec2::new(34.0, 26.0)),
+        |ui| {
         ui.set_min_width(196.0);
         if ui.button(t(lang, "MenuDetails")).clicked() {
             *row_action = Some(DriverRowAction::ShowDetail(drv.clone()));

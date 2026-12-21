@@ -31,25 +31,40 @@ pub fn apply_theme_and_fonts(ctx: &egui::Context, lang: crate::i18n::Lang) {
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.inactive.bg_fill = BG_CARD;
+    visuals.widgets.noninteractive.weak_bg_fill = BG_CARD;
+    visuals.widgets.inactive.bg_fill = BG_PILL;
+    visuals.widgets.inactive.weak_bg_fill = BG_PILL;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
 
     visuals.widgets.hovered.bg_fill = BG_CARD_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = BG_CARD_HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_PRIMARY);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
 
     visuals.widgets.active.bg_fill = ACCENT_PRIMARY_DARK;
+    visuals.widgets.active.weak_bg_fill = ACCENT_PRIMARY_DARK;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_PRIMARY);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.widgets.active.corner_radius = CornerRadius::same(8);
 
+    visuals.widgets.open.bg_fill = BG_CARD_HOVER;
+    visuals.widgets.open.weak_bg_fill = BG_CARD_HOVER;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, ACCENT_PRIMARY);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.widgets.open.corner_radius = CornerRadius::same(8);
+
     visuals.selection.bg_fill = ACCENT_PRIMARY.linear_multiply(0.32);
     visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_PRIMARY);
 
-    ctx.set_visuals(visuals);
+    // Force the dark theme so default egui widgets (buttons, checkboxes,
+    // menus) do not fall back to the OS light theme and render white.
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.all_styles_mut(|style| {
+        style.visuals = visuals.clone();
+    });
 }
 
 /// Re-apply only the CJK font priority for the selected UI language.
