@@ -29,7 +29,7 @@ pub fn render_sidebar(app: &mut BurrowDriverUpdaterApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             // App Brand Header (Circular brand logo + title)
             ui.horizontal(|ui| {
-                let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
                 let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                 ui.painter().image(
                     app.logo_texture.id(),
@@ -39,12 +39,12 @@ pub fn render_sidebar(app: &mut BurrowDriverUpdaterApp, ctx: &egui::Context) {
                 );
                 ui.painter().circle_stroke(
                     logo_rect.center(),
-                    16.5,
+                    15.5,
                     Stroke::new(1.5_f32, ACCENT_PRIMARY),
                 );
-                ui.add_space(4.0);
+                ui.add_space(2.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("BurrowDriverUpdater").size(14.5).strong().color(TEXT_PRIMARY));
+                    ui.label(RichText::new("BurrowDriverUpdater").size(11.0).strong().color(TEXT_PRIMARY));
                     ui.label(
                         RichText::new(format!("v{}  {}", env!("CARGO_PKG_VERSION"), t(lang, "OpenSource")))
                             .size(10.0)
