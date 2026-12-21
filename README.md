@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="logo.png" alt="Windows Driver Updater" width="200" height="200" />
+  <img src="logo.png" alt="Windows Burrow Driver Updater" width="200" height="200" />
 </p>
 
-<h1 align="center">Windows Driver Updater</h1>
+<h1 align="center">Windows Burrow Driver Updater</h1>
 
 <p align="center">
   <strong>A fast, ad-free, open-source Windows device driver & runtime updater built in Rust.</strong>
@@ -17,14 +17,14 @@
 
 <p align="center">
   <a href="md/changelog.md"><strong>📋 Changelog</strong></a> &nbsp;•&nbsp;
-  <a href="https://github.com/ussoewwin/Windows-Driver-Updater/releases"><strong>🚀 Releases</strong></a>
+  <a href="https://github.com/ussoewwin/Windows-Burrow-Driver-Updater/releases"><strong>🚀 Releases</strong></a>
 </p>
 
 ---
 
 ## Overview
 
-**Windows Driver Updater** is a lightweight, standalone native Windows utility written in Rust that detects installed hardware drivers, checks multiple official update sources, installs WHQL-signed driver packages safely, and provides built-in system diagnostics and repair tools — with **zero ads, zero telemetry, zero bundled software, and zero nag screens**.
+**Windows Burrow Driver Updater** is a lightweight, standalone native Windows utility written in Rust that detects installed hardware drivers, checks multiple official update sources, installs WHQL-signed driver packages safely, and provides built-in system diagnostics and repair tools — with **zero ads, zero telemetry, zero bundled software, and zero nag screens**.
 
 ---
 
@@ -239,8 +239,8 @@ The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `t
 
 ### Build
 ```powershell
-git clone https://github.com/ussoewwin/Windows-Driver-Updater.git
-cd Windows-Driver-Updater
+git clone https://github.com/ussoewwin/Windows-Burrow-Driver-Updater.git
+cd Windows-Burrow-Driver-Updater
 cargo build --release
 ```
 
