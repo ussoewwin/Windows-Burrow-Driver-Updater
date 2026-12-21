@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Windows Driver Updater** will be documented in this file.
+All notable changes to **Windows Burrow Driver Updater** will be documented in this file.
 
 ---
 
@@ -8,7 +8,7 @@ All notable changes to **Windows Driver Updater** will be documented in this fil
 
 Built-in Model Context Protocol (MCP) server for agent control.
 
-- **Release Notes**: [v1.0.4 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.4)
+- **Release Notes**: [v1.0.4 Release Notes](https://github.com/ussoewwin/Windows-Burrow-Driver-Updater/releases/tag/v1.0.4)
 
 ### Highlights
 - **Built-in MCP Server (`--mcp`)**: Added a stdio JSON-RPC 2.0 Model Context Protocol server (`src/mcp.rs`) supporting `initialize`, `tools/list`, `tools/call`, `ping`, resource/prompt list stubs and structured tool error results.
@@ -22,7 +22,7 @@ Built-in Model Context Protocol (MCP) server for agent control.
 
 AMD driver update installation reliability, toast banner layout, and UI freeze fixes.
 
-- **Release Notes**: [v1.0.3 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.3)
+- **Release Notes**: [v1.0.3 Release Notes](https://github.com/ussoewwin/Windows-Burrow-Driver-Updater/releases/tag/v1.0.3)
 
 ### Fixes & Improvements
 - **AMD Driver Download Referer**: Added the `Referer: https://www.amd.com/` header for `drivers.amd.com` downloads so AMD returns the actual installer (`application/octet-stream`, PE `MZ`) instead of the "Download Not Complete" HTML page with HTTP 200.
@@ -37,7 +37,7 @@ AMD driver update installation reliability, toast banner layout, and UI freeze f
 
 Localization completeness, version metadata alignment, and AMD official driver detection.
 
-- **Release Notes**: [v1.0.2 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.2)
+- **Release Notes**: [v1.0.2 Release Notes](https://github.com/ussoewwin/Windows-Burrow-Driver-Updater/releases/tag/v1.0.2)
 
 ### Fixes & Improvements
 - **Complete 6-Language Localization**: Filled all missing Simplified Chinese, Traditional Chinese, French, and Spanish translations so all 6 languages cover the same 201 UI keys, and localized hardcoded tool subtitles, system info labels, settings paths, driver detail fields, progress titles, and toast messages.
@@ -51,7 +51,7 @@ Localization completeness, version metadata alignment, and AMD official driver d
 
 Bug fixes and accuracy improvements across hardware scanning, driver rollback, offline packaging, runtime detection, and vendor API lookup.
 
-- **Release Notes**: [v1.0.1 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.1)
+- **Release Notes**: [v1.0.1 Release Notes](https://github.com/ussoewwin/Windows-Burrow-Driver-Updater/releases/tag/v1.0.1)
 
 ### Fixes & Improvements
 - **Real Signature & Device Error Code Detection**: Retrieve actual PnP `problem_code` via `CM_Get_DevNode_Status` and verify driver digital signatures in parallel with SetupAPI enumeration so HVCI unsigned checks and device details reflect real system state.
@@ -69,9 +69,9 @@ Bug fixes and accuracy improvements across hardware scanning, driver rollback, o
 
 ## v1.0.0 (2026-11-30)
 
-Initial public release of **Windows Driver Updater** — a fast, ad-free, open-source Windows device driver & runtime updater built in Rust.
+Initial public release of **Windows Burrow Driver Updater** — a fast, ad-free, open-source Windows device driver & runtime updater built in Rust.
 
-- **Release Notes**: [v1.0.0 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.0)
+- **Release Notes**: [v1.0.0 Release Notes](https://github.com/ussoewwin/Windows-Burrow-Driver-Updater/releases/tag/v1.0.0)
 
 ### Highlights
 - Native Windows `SetupAPI` PnP hardware discovery with 3-source update matching (Windows Update COM, Vendor Official APIs, Microsoft Update Catalog 2-stage HWID lookup) and safe WHQL installation via `pnputil`.

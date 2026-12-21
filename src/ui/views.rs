@@ -6,7 +6,7 @@ use crate::models::{
 };
 use crate::tools;
 use crate::ui::theme::*;
-use crate::ui::{DriverUpdaterApp, ScanSubView, SidebarTab, ToolSubView, WorkerEvent};
+use crate::ui::{BurrowDriverUpdaterApp, ScanSubView, SidebarTab, ToolSubView, WorkerEvent};
 use crate::utils;
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Shape,
@@ -15,7 +15,7 @@ use egui::{
 use std::thread;
 
 /// Original Wide Navigation Sidebar (Deep Slate + Electric Cyan).
-pub fn render_sidebar(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
+pub fn render_sidebar(app: &mut BurrowDriverUpdaterApp, ctx: &egui::Context) {
     let lang = app.lang();
     egui::SidePanel::left("du_sidebar")
         .exact_width(184.0)
@@ -44,7 +44,7 @@ pub fn render_sidebar(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
                 );
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("DriverUpdater").size(14.5).strong().color(TEXT_PRIMARY));
+                    ui.label(RichText::new("BurrowDriverUpdater").size(14.5).strong().color(TEXT_PRIMARY));
                     ui.label(
                         RichText::new(format!("v{}  {}", env!("CARGO_PKG_VERSION"), t(lang, "OpenSource")))
                             .size(10.0)
@@ -252,7 +252,7 @@ fn sidebar_pill_item(
 }
 
 /// Clean frameless top titlebar with breadcrumb navigation and crisp vector window buttons.
-pub fn render_top_titlebar(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+pub fn render_top_titlebar(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     let total_w = ui.available_width();
     let (rect, title_resp) =
@@ -412,7 +412,7 @@ pub fn render_top_titlebar(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     }
 }
 
-pub fn render_toast_banner(app: &mut DriverUpdaterApp, ui: &mut Ui, msg: &str, is_err: bool) {
+pub fn render_toast_banner(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui, msg: &str, is_err: bool) {
     let bg = if is_err {
         Color32::from_rgb(127, 29, 29)
     } else {
@@ -444,7 +444,7 @@ pub fn render_toast_banner(app: &mut DriverUpdaterApp, ui: &mut Ui, msg: &str, i
 
 /// Original Dashboard Home Screen:
 /// 4 KPI stat cards at top + central cyan hexagon hero panel + primary scan button.
-pub fn render_scan_home(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+pub fn render_scan_home(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -727,7 +727,7 @@ enum DriverRowAction {
 }
 
 /// Scan Results / Update Screen
-pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+pub fn render_scan_results(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     let panel_w = ui.available_width();
     let all_up_to_date = !app.is_busy && app.outdated_count() == 0;
@@ -1046,7 +1046,7 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     }
 }
 
-fn execute_driver_row_action(app: &mut DriverUpdaterApp, act: DriverRowAction) {
+fn execute_driver_row_action(app: &mut BurrowDriverUpdaterApp, act: DriverRowAction) {
     match act {
         DriverRowAction::Install(id) => app.start_install_single_driver(id),
         DriverRowAction::ToggleIgnore(id) => app.toggle_ignore_driver(&id),
@@ -1173,7 +1173,7 @@ fn execute_driver_row_action(app: &mut DriverUpdaterApp, act: DriverRowAction) {
 }
 
 /// Tools Router
-pub fn render_tools_router(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+pub fn render_tools_router(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     match app.tool_view {
         ToolSubView::Dashboard => render_tools_dashboard(app, ui),
         ToolSubView::BackupRestore => render_tool_backup_restore(app, ui),
@@ -1190,7 +1190,7 @@ pub fn render_tools_router(app: &mut DriverUpdaterApp, ui: &mut Ui) {
 }
 
 /// Original Uniform 2-Column Card Grid for Diagnostics & Maintenance Tools (100% original layout).
-fn render_tools_dashboard(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tools_dashboard(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -1417,7 +1417,7 @@ fn modern_tool_card(
 
 // ---------------- Tool Sub-Views ----------------
 
-fn render_tool_backup_restore(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_backup_restore(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -1589,7 +1589,7 @@ fn render_tool_backup_restore(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     });
 }
 
-fn render_tool_fix_audio(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_fix_audio(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(24, 14))
@@ -1626,7 +1626,7 @@ fn render_tool_fix_audio(app: &mut DriverUpdaterApp, ui: &mut Ui) {
         });
 }
 
-fn render_tool_fix_device_error(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_fix_device_error(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -1737,7 +1737,7 @@ fn render_tool_fix_device_error(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     });
 }
 
-fn render_tool_clean_ghost_devices(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     let active_ghosts: Vec<GhostDevice> = app
         .ghost_devices
@@ -1951,7 +1951,7 @@ fn render_tool_clean_ghost_devices(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     });
 }
 
-fn render_tool_fix_network(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_fix_network(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(24, 14))
@@ -1988,7 +1988,7 @@ fn render_tool_fix_network(app: &mut DriverUpdaterApp, ui: &mut Ui) {
         });
 }
 
-fn render_tool_fix_resolution(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_fix_resolution(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(24, 14))
@@ -2039,7 +2039,7 @@ fn render_tool_fix_resolution(app: &mut DriverUpdaterApp, ui: &mut Ui) {
         });
 }
 
-fn render_tool_missing_game_dlls(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_missing_game_dlls(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -2125,7 +2125,7 @@ fn render_tool_missing_game_dlls(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     });
 }
 
-fn render_tool_hvci_drivers(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_hvci_drivers(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -2213,7 +2213,7 @@ fn render_tool_hvci_drivers(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     });
 }
 
-fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_offline_updater(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(24, 14))
@@ -2365,7 +2365,7 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
         });
 }
 
-fn render_tool_system_info(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+fn render_tool_system_info(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -2475,7 +2475,7 @@ fn render_diag_step_card(ui: &mut Ui, step: &crate::models::DiagnosticStep) {
 }
 
 /// Settings Tab (6-language switcher + source & safety options)
-pub fn render_settings_tab(app: &mut DriverUpdaterApp, ui: &mut Ui) {
+pub fn render_settings_tab(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
     egui::ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::new()
@@ -2672,7 +2672,7 @@ fn section_header(
     ui.add_space(4.0);
 }
 
-fn ghost_to_driver_info(app: &DriverUpdaterApp, g: &GhostDevice) -> DriverInfo {
+fn ghost_to_driver_info(app: &BurrowDriverUpdaterApp, g: &GhostDevice) -> DriverInfo {
     let is_ignored = app.config.ignored_device_ids.contains(&g.instance_id);
     if let Some(existing) = app
         .drivers
@@ -3047,7 +3047,7 @@ fn render_runtime_row(
         });
 }
 
-pub fn render_driver_detail_modal(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
+pub fn render_driver_detail_modal(app: &mut BurrowDriverUpdaterApp, ctx: &egui::Context) {
     let lang = app.lang();
     let Some(drv) = app.selected_driver_detail.clone() else {
         return;
@@ -3097,7 +3097,7 @@ pub fn render_driver_detail_modal(app: &mut DriverUpdaterApp, ctx: &egui::Contex
     }
 }
 
-pub fn render_update_history_modal(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
+pub fn render_update_history_modal(app: &mut BurrowDriverUpdaterApp, ctx: &egui::Context) {
     let lang = app.lang();
     let mut open = app.show_history_modal;
     let mut clear_requested = false;

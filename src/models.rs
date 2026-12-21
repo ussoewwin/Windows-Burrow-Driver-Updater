@@ -253,7 +253,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         let base = dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("DriverUpdater");
+            .join("BurrowDriverUpdater");
         Self {
             language: default_language(),
             auto_restore_point: false,

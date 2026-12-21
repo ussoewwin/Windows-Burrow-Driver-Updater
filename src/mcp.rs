@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-const SERVER_NAME: &str = "driver-updater";
+const SERVER_NAME: &str = "burrow-driver-updater";
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_PROTOCOLS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
@@ -31,7 +31,7 @@ fn ensure_windows_env() {
     }
 }
 
-/// Run the DriverUpdater MCP server over stdio (newline-delimited JSON-RPC 2.0).
+/// Run the BurrowDriverUpdater MCP server over stdio (newline-delimited JSON-RPC 2.0).
 pub fn run() -> i32 {
     ensure_windows_env();
     let stdin = io::stdin();
@@ -206,10 +206,10 @@ fn initialize_result(params: &Value) -> Value {
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {
             "name": SERVER_NAME,
-            "title": "DriverUpdater",
+            "title": "BurrowDriverUpdater",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "DriverUpdater MCP server. Inspect with get_status, get_system_summary, scan_drivers, check_driver_updates, list_runtimes, list_backups, list_restore_points, list_ghost_devices, list_error_devices, list_display_modes, check_missing_dlls and check_hvci. Act with install_driver_update, install_runtime, backup/restore/rollback/uninstall tools and the diagnostic repair tools. Operations that change drivers or services require administrator privileges; when the server is not elevated, they are executed through an elevated helper and a Windows UAC prompt appears."
+        "instructions": "BurrowDriverUpdater MCP server. Inspect with get_status, get_system_summary, scan_drivers, check_driver_updates, list_runtimes, list_backups, list_restore_points, list_ghost_devices, list_error_devices, list_display_modes, check_missing_dlls and check_hvci. Act with install_driver_update, install_runtime, backup/restore/rollback/uninstall tools and the diagnostic repair tools. Operations that change drivers or services require administrator privileges; when the server is not elevated, they are executed through an elevated helper and a Windows UAC prompt appears."
     })
 }
 
@@ -257,7 +257,7 @@ fn tool_definitions() -> Vec<Value> {
     vec![
         tool_def(
             "get_status",
-            "Get DriverUpdater status: version, administrator elevation state, config file path and current settings (language, WHQL-only, update sources, backup/download directories, ignored counts).",
+            "Get BurrowDriverUpdater status: version, administrator elevation state, config file path and current settings (language, WHQL-only, update sources, backup/download directories, ignored counts).",
             empty_schema(),
             true,
             false,
@@ -692,7 +692,7 @@ fn ps_quote(s: &str) -> String {
 fn call_elevated_helper(name: &str, args: &Value) -> Result<Value, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("Failed to resolve current executable: {e}"))?;
-    let dir = std::env::temp_dir().join("DriverUpdaterMcp");
+    let dir = std::env::temp_dir().join("BurrowDriverUpdaterMcp");
     fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create temporary directory: {e}"))?;
     let nonce = format!(
@@ -1106,7 +1106,7 @@ fn tool_uninstall_driver(args: &Value) -> Result<Value, String> {
 
 fn tool_create_restore_point(args: &Value) -> Result<Value, String> {
     require_elevated()?;
-    let description = arg_str(args, "description").unwrap_or("DriverUpdater Restore Point");
+    let description = arg_str(args, "description").unwrap_or("BurrowDriverUpdater Restore Point");
     let message = backup::create_system_restore_point(description)?;
     Ok(json!({"description": description, "message": message}))
 }

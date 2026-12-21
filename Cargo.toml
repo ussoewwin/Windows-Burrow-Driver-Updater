@@ -1,5 +1,5 @@
 [package]
-name = "driver-updater"
+name = "burrowdriverupdater"
 version = "1.0.4"
 edition = "2021"
 description = "Ad-free, open-source Windows driver & runtime updater built in Rust"
@@ -7,7 +7,7 @@ license = "MIT"
 authors = ["ussoewwin"]
 
 [[bin]]
-name = "DriverUpdater"
+name = "BurrowDriverUpdater"
 path = "src/main.rs"
 
 [dependencies]

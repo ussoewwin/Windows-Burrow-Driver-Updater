@@ -6,7 +6,7 @@ fn main() {
         let mut res = winres::WindowsResource::new();
         res.set_icon("assets/icon.ico");
         res.set_manifest_file("app.manifest");
-        res.set("ProductName", "DriverUpdater");
+        res.set("ProductName", "BurrowDriverUpdater");
         res.set("FileDescription", "Ad-free Windows Driver & Runtime Updater");
         res.set("LegalCopyright", "Open Source (MIT)");
         if let Err(e) = res.compile() {

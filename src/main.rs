@@ -38,7 +38,7 @@ fn main() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(format!("DriverUpdater {}", env!("CARGO_PKG_VERSION")))
+            .with_title(format!("BurrowDriverUpdater {}", env!("CARGO_PKG_VERSION")))
             .with_icon(Arc::new(load_app_icon()))
             .with_decorations(false)
             .with_inner_size([980.0, 630.0])
@@ -47,8 +47,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "DriverUpdater",
+        "BurrowDriverUpdater",
         options,
-        Box::new(|cc| Ok(Box::new(ui::DriverUpdaterApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(ui::BurrowDriverUpdaterApp::new(cc)))),
     )
 }

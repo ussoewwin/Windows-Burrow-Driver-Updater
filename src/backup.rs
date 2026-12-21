@@ -315,7 +315,7 @@ pub fn export_driver_list(
         s
     } else {
         let mut s = format!(
-            "DriverUpdater — Installed Driver List ({})\nTotal: {} drivers\n{}\n",
+            "BurrowDriverUpdater — Installed Driver List ({})\nTotal: {} drivers\n{}\n",
             Local::now().format("%Y/%m/%d %H:%M:%S"),
             drivers.len(),
             "=".repeat(72)

@@ -198,7 +198,7 @@ pub fn normalize_driver_date(raw: &str) -> String {
 pub fn config_path() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("DriverUpdater")
+        .join("BurrowDriverUpdater")
         .join("config.json")
 }
 
@@ -224,7 +224,7 @@ pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
 pub fn history_path() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("DriverUpdater")
+        .join("BurrowDriverUpdater")
         .join("update_history.json")
 }
 
@@ -271,7 +271,7 @@ pub fn schedule_reboot(delay_secs: u32) -> Result<(), String> {
             "/t",
             &delay,
             "/c",
-            "DriverUpdater: ドライバー更新を完了するためPCを再起動します。",
+            "BurrowDriverUpdater: ドライバー更新を完了するためPCを再起動します。",
         ],
     )?;
     if ok {

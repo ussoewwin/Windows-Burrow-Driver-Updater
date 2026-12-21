@@ -32,7 +32,7 @@
 
 ### 1. Launch & Home Dashboard
 
-Run `DriverUpdater.exe` (Administrator privileges are requested automatically via the embedded UAC manifest so driver installation, backup/restore, and repair tools work immediately).
+Run `BurrowDriverUpdater.exe` (Administrator privileges are requested automatically via the embedded UAC manifest so driver installation, backup/restore, and repair tools work immediately).
 
 <p align="center">
   <img src="png/01.png" alt="Home Dashboard" width="500" />
@@ -40,7 +40,7 @@ Run `DriverUpdater.exe` (Administrator privileges are requested automatically vi
 
 - **Top KPI Cards**: Shows detected driver count, available updates, verified Game DLL/Runtime status, and unplugged (ghost) PnP devices at a glance.
 - **Left Sidebar**: Switch between **Scan / Update**, **Tools**, and **Settings**, view a live hardware snapshot (CPU / GPU / RAM), and confirm Administrator status.
-- **View Update History** (top-right title bar): Open the chronological **Driver Update History** timeline modal from any screen to inspect past driver/runtime installations, rollbacks, and uninstallations (`%LOCALAPPDATA%\DriverUpdater\update_history.json`).
+- **View Update History** (top-right title bar): Open the chronological **Driver Update History** timeline modal from any screen to inspect past driver/runtime installations, rollbacks, and uninstallations (`%LOCALAPPDATA%\BurrowDriverUpdater\update_history.json`).
 - Click the central emblem or **Scan** button to start scanning.
 
 ---
@@ -193,10 +193,10 @@ src/
 
 ## MCP Server (Agent Control)
 
-`DriverUpdater.exe` includes a built-in **Model Context Protocol** server over stdio so agents can inspect and operate the updater programmatically.
+`BurrowDriverUpdater.exe` includes a built-in **Model Context Protocol** server over stdio so agents can inspect and operate the updater programmatically.
 
 ```text
-DriverUpdater.exe --mcp
+BurrowDriverUpdater.exe --mcp
 ```
 
 The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `ping`). Every tool returns its result as JSON text content; tool-level failures return `isError: true` with a message instead of crashing the server.
@@ -206,8 +206,8 @@ The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `t
 ```json
 {
   "mcpServers": {
-    "driver-updater": {
-      "command": "C:\path\to\DriverUpdater.exe",
+    "burrow-driver-updater": {
+      "command": "C:\path\to\BurrowDriverUpdater.exe",
       "args": ["--mcp"]
     }
   }
@@ -227,7 +227,7 @@ The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `t
 
 - The MCP server itself runs with the privileges of the agent host.
 - Read-only tools (`get_status`, `scan_drivers`, `check_driver_updates`, `list_*`, `check_*`, `get_*`, `import_offline_profile`, `export_*`, `delete_backup`) work without elevation.
-- Tools that change drivers, services, backups, restore points or packages require administrator privileges. When the server is not elevated, it launches `DriverUpdater.exe --mcp-elevated <request.json> <response.json>` through a UAC prompt (`Start-Process -Verb RunAs -Wait`), waits for the elevated helper to finish, and returns its JSON result. Drivers, services and config are only modified after the user approves the UAC prompt.
+- Tools that change drivers, services, backups, restore points or packages require administrator privileges. When the server is not elevated, it launches `BurrowDriverUpdater.exe --mcp-elevated <request.json> <response.json>` through a UAC prompt (`Start-Process -Verb RunAs -Wait`), waits for the elevated helper to finish, and returns its JSON result. Drivers, services and config are only modified after the user approves the UAC prompt.
 
 ---
 
@@ -246,7 +246,7 @@ cargo build --release
 
 The standalone executable is generated at:
 ```text
-target\release\DriverUpdater.exe
+target\release\BurrowDriverUpdater.exe
 ```
 
 > **Note**: The GUI requests administrator elevation through UAC at startup so driver installation, backup/restore, unplugged device cleanup, and system repair actions work out of the box. The MCP server mode (`--mcp`) starts without elevation so agent hosts can launch it, and elevates individual privileged tool calls through a UAC-approved helper process.

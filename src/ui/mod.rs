@@ -114,7 +114,7 @@ impl EventSender {
     }
 }
 
-pub struct DriverUpdaterApp {
+pub struct BurrowDriverUpdaterApp {
     pub tab: SidebarTab,
     pub scan_view: ScanSubView,
     pub tool_view: ToolSubView,
@@ -160,7 +160,7 @@ pub struct DriverUpdaterApp {
     pub logo_texture: egui::TextureHandle,
 }
 
-impl DriverUpdaterApp {
+impl BurrowDriverUpdaterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = utils::load_config();
         theme::apply_theme_and_fonts(
@@ -784,7 +784,7 @@ impl DriverUpdaterApp {
     }
 }
 
-impl eframe::App for DriverUpdaterApp {
+impl eframe::App for BurrowDriverUpdaterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_events();
 
