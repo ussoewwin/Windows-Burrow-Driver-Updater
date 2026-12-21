@@ -193,13 +193,15 @@ src/
 
 ## MCP Server (Agent Control)
 
-`BurrowDriverUpdater.exe` includes a built-in **Model Context Protocol** server over stdio so agents can inspect and operate the updater programmatically.
+### Overview
+
+`BurrowDriverUpdater.exe` includes a built-in **Model Context Protocol (MCP)** server over stdio so agents can inspect and operate the updater programmatically. It exposes 34 tools covering driver scanning, update checks and installation, runtime management, backups and restore points, diagnostics and repair, HVCI checks, exports and offline driver packages. The server runs as a standalone process and reads the same `%LOCALAPPDATA%\BurrowDriverUpdater` configuration and update history as the GUI.
 
 ```text
 BurrowDriverUpdater.exe --mcp
 ```
 
-The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `ping`). Every tool returns its result as JSON text content; tool-level failures return `isError: true` with a message instead of crashing the server.
+The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `ping`) — one JSON object per line on stdin/stdout, no `Content-Length` framing. Every tool returns its result as JSON text content in `result.content[0].text`; tool-level failures return `isError: true` with a message instead of crashing the server. Tool arguments are validated against the JSON Schema returned by `tools/list` (unknown arguments, wrong types, missing required fields, `minimum` and `enum` constraints are rejected).
 
 ### Client configuration
 
@@ -207,12 +209,34 @@ The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `t
 {
   "mcpServers": {
     "burrow-driver-updater": {
-      "command": "C:\path\to\BurrowDriverUpdater.exe",
+      "command": "C:\\path\\to\\BurrowDriverUpdater.exe",
       "args": ["--mcp"]
     }
   }
 }
 ```
+
+### Usage
+
+1. Add the server to an MCP client using the configuration above (or spawn `BurrowDriverUpdater.exe --mcp` directly and speak newline-delimited JSON-RPC over stdin/stdout).
+2. Send `initialize`, then `notifications/initialized`:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"my-agent","version":"1.0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+```
+
+3. Call a tool with `tools/call`. Read-only tools work without elevation:
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_status","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"scan_drivers","arguments":{"class_filter":"Display","signed_only":true}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"check_driver_updates","arguments":{"device_id":"PCI\\VEN_10DE&DEV_2D04&SUBSYS_53511462&REV_A1\\DC8CD6E5FC2DB04800"}}}
+```
+
+4. Privileged tools such as `install_driver_update` prompt for UAC approval when the server is not elevated (see **Elevation model** below).
+5. Parse `result.content[0].text` as JSON. When `result.isError` is `true`, the text is an error message (for example a missing argument or a device that was not found). Device IDs are matched case-insensitively.
 
 ### Available tools (34)
 
