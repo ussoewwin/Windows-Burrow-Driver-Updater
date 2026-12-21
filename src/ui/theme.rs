@@ -16,8 +16,8 @@ pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(241, 245, 249);  // #F1F5F9
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(148, 163, 184);// #94A3B8
 pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(43, 56, 82);    // #2B3852
 
-pub fn apply_theme_and_fonts(ctx: &egui::Context) {
-    setup_cjk_fonts(ctx);
+pub fn apply_theme_and_fonts(ctx: &egui::Context, lang: crate::i18n::Lang) {
+    setup_cjk_fonts(ctx, lang);
 
     let mut visuals = Visuals::dark();
     visuals.window_fill = BG_MAIN;
@@ -52,7 +52,12 @@ pub fn apply_theme_and_fonts(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 }
 
-fn setup_cjk_fonts(ctx: &egui::Context) {
+/// Re-apply only the CJK font priority for the selected UI language.
+pub fn apply_fonts_for_language(ctx: &egui::Context, lang: crate::i18n::Lang) {
+    setup_cjk_fonts(ctx, lang);
+}
+
+fn setup_cjk_fonts(ctx: &egui::Context, lang: crate::i18n::Lang) {
     let mut fonts = FontDefinitions::default();
 
     let font_slots: &[(&str, &[&str])] = &[
@@ -71,8 +76,19 @@ fn setup_cjk_fonts(ctx: &egui::Context) {
         ("cjk_tc", &[r"C:\Windows\Fonts\msjh.ttc"]),
     ];
 
-    let mut insert_idx = 0usize;
-    for (name, paths) in font_slots {
+    // Put the font matching the selected language first so Chinese text does not
+    // fall back to Japanese glyph variants for shared Han characters.
+    let order: [usize; 3] = match lang {
+        2 => [1, 0, 2], // ChineseSimp: YaHei/SimHei first
+        3 => [2, 0, 1], // ChineseTrad: JhengHei first
+        _ => [0, 1, 2], // Japanese / Latin languages: Yu Gothic first
+    };
+
+    // Keep the bundled Latin fonts first (so ASCII punctuation such as
+    // backslash renders as typed) and append the CJK fallbacks in the chosen
+    // order.
+    for slot_idx in order {
+        let (name, paths) = &font_slots[slot_idx];
         for path in *paths {
             if let Ok(bytes) = std::fs::read(path) {
                 fonts
@@ -82,13 +98,12 @@ fn setup_cjk_fonts(ctx: &egui::Context) {
                     .families
                     .entry(FontFamily::Proportional)
                     .or_default()
-                    .insert(insert_idx, (*name).to_owned());
+                    .push((*name).to_owned());
                 fonts
                     .families
                     .entry(FontFamily::Monospace)
                     .or_default()
                     .push((*name).to_owned());
-                insert_idx += 1;
                 break;
             }
         }

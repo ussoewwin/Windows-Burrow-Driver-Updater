@@ -452,7 +452,7 @@ pub fn render_scan_home(app: &mut DriverUpdaterApp, ui: &mut Ui) {
             .show(ui, |ui| {
                 let avail_w = ui.available_width();
                 let gap = 12.0;
-                let card_w = ((avail_w - gap * 3.0) / 4.0).max(140.0);
+                let card_w = ((avail_w - gap * 3.0) / 4.0).floor().max(140.0);
 
                 // Row 1: 4 KPI Summary Cards
                 ui.horizontal(|ui| {
@@ -687,18 +687,26 @@ pub fn render_scan_home(app: &mut DriverUpdaterApp, ui: &mut Ui) {
 }
 
 fn kpi_card(ui: &mut Ui, width: f32, title: &str, value: String, accent: Color32) {
+    let inner_w = (width - 28.0).max(60.0);
     egui::Frame::new()
         .fill(BG_CARD)
         .corner_radius(CornerRadius::same(10))
         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
-            ui.set_width((width - 28.0).max(100.0));
-            ui.add(
-                egui::Label::new(RichText::new(title).size(11.5).color(TEXT_SECONDARY)).truncate(),
-            );
-            ui.add_space(4.0);
-            ui.label(RichText::new(value).size(22.0).strong().color(accent));
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+            ui.vertical(|ui| {
+                ui.set_width(inner_w);
+                // Keep every card the same height even when a translation wraps
+                // the title onto two lines.
+                ui.set_min_height(80.0);
+                ui.add(
+                    egui::Label::new(RichText::new(title).size(11.2).color(TEXT_SECONDARY)).wrap(),
+                );
+                ui.add_space(2.0);
+                ui.label(RichText::new(value).size(22.0).strong().color(accent));
+            });
         });
 }
 
@@ -2500,6 +2508,7 @@ pub fn render_settings_tab(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                     for (i, label) in LANG_LABELS.iter().enumerate() {
                                         if ui.selectable_label(i == lang, *label).clicked() {
                                             app.config.language = LANG_NAMES[i].to_string();
+                                            apply_fonts_for_language(ui.ctx(), i);
                                             changed = true;
                                         }
                                     }

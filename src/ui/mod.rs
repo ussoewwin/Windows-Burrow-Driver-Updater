@@ -162,7 +162,11 @@ pub struct DriverUpdaterApp {
 
 impl DriverUpdaterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::apply_theme_and_fonts(&cc.egui_ctx);
+        let config = utils::load_config();
+        theme::apply_theme_and_fonts(
+            &cc.egui_ctx,
+            crate::i18n::lang_index(&config.language),
+        );
 
         const LOGO_RGBA: &[u8] = include_bytes!("../../assets/logo_circle_256.rgba");
         let logo_img = egui::ColorImage::from_rgba_unmultiplied([256, 256], LOGO_RGBA);
@@ -175,7 +179,6 @@ impl DriverUpdaterApp {
             tx: tx_raw,
             ctx: cc.egui_ctx.clone(),
         };
-        let config = utils::load_config();
         let update_history = utils::load_update_history();
         let is_admin = utils::is_elevated();
 
