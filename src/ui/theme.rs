@@ -57,6 +57,15 @@ pub fn apply_fonts_for_language(ctx: &egui::Context, lang: crate::i18n::Lang) {
     setup_cjk_fonts(ctx, lang);
 }
 
+const LATIN_FAMILY_NAME: &str = "latin_primary";
+
+/// Font family that prefers the bundled Latin fonts and falls back to CJK.
+/// Used for displayed filesystem paths so backslash renders as `\` even when
+/// a Japanese CJK font is primary for the UI.
+pub fn latin_font_family() -> FontFamily {
+    FontFamily::Name(Arc::from(LATIN_FAMILY_NAME))
+}
+
 fn setup_cjk_fonts(ctx: &egui::Context, lang: crate::i18n::Lang) {
     let mut fonts = FontDefinitions::default();
 
@@ -76,17 +85,26 @@ fn setup_cjk_fonts(ctx: &egui::Context, lang: crate::i18n::Lang) {
         ("cjk_tc", &[r"C:\Windows\Fonts\msjh.ttc"]),
     ];
 
-    // Put the font matching the selected language first so Chinese text does not
-    // fall back to Japanese glyph variants for shared Han characters.
+    // Order CJK fallbacks by UI language so Chinese text does not fall back to
+    // Japanese glyph variants for shared Han characters.
     let order: [usize; 3] = match lang {
         2 => [1, 0, 2], // ChineseSimp: YaHei/SimHei first
         3 => [2, 0, 1], // ChineseTrad: JhengHei first
         _ => [0, 1, 2], // Japanese / Latin languages: Yu Gothic first
     };
 
-    // Keep the bundled Latin fonts first (so ASCII punctuation such as
-    // backslash renders as typed) and append the CJK fallbacks in the chosen
-    // order.
+    let default_prop = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let default_mono = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut cjk_names: Vec<String> = Vec::new();
     for slot_idx in order {
         let (name, paths) = &font_slots[slot_idx];
         for path in *paths {
@@ -94,20 +112,41 @@ fn setup_cjk_fonts(ctx: &egui::Context, lang: crate::i18n::Lang) {
                 fonts
                     .font_data
                     .insert((*name).to_owned(), Arc::new(FontData::from_owned(bytes)));
-                fonts
-                    .families
-                    .entry(FontFamily::Proportional)
-                    .or_default()
-                    .push((*name).to_owned());
-                fonts
-                    .families
-                    .entry(FontFamily::Monospace)
-                    .or_default()
-                    .push((*name).to_owned());
+                cjk_names.push((*name).to_owned());
                 break;
             }
         }
     }
+
+    // Dedicated Latin-first family for filesystem paths.
+    let mut path_family = default_prop.clone();
+    path_family.extend(cjk_names.iter().cloned());
+    fonts.families.insert(latin_font_family(), path_family);
+
+    // CJK UI languages use their own font for Latin glyphs too, so mixed text
+    // such as "(0 デバイス)" or "USB・PnP" shares one baseline and weight.
+    // Latin UI languages keep the bundled Latin font first and use CJK only as
+    // a fallback.
+    let cjk_ui = matches!(lang, 0 | 2 | 3);
+    let mut proportional = if cjk_ui {
+        cjk_names.clone()
+    } else {
+        default_prop
+    };
+    let mut monospace = if cjk_ui {
+        cjk_names.clone()
+    } else {
+        default_mono
+    };
+    if cjk_ui {
+        proportional.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
+        monospace.extend(fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default());
+    } else {
+        proportional.extend(cjk_names.iter().cloned());
+        monospace.extend(cjk_names.iter().cloned());
+    }
+    fonts.families.insert(FontFamily::Proportional, proportional);
+    fonts.families.insert(FontFamily::Monospace, monospace);
 
     ctx.set_fonts(fonts);
 }

@@ -426,7 +426,17 @@ pub fn render_toast_banner(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui, msg: &
             ui.set_width((avail_w - 36.0).max(100.0));
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(egui::Button::new("✕").frame(false)).clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("×")
+                                    .size(18.0)
+                                    .color(Color32::from_rgb(226, 232, 240)),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
                         app.toast_message = None;
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1756,7 +1766,10 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(24, 14))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 32.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
                     ui.label(
                         RichText::new(tf(
                             lang,
@@ -1795,12 +1808,17 @@ fn render_tool_clean_ghost_devices(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui
                                 });
                             });
                         }
-                        if ui.button(t(lang, "BtnRescan")).clicked() {
+                        if secondary_action_button(
+                            ui,
+                            t(lang, "BtnRescan"),
+                            Vec2::new(112.0, 32.0),
+                        ) {
                             app.is_busy = true;
                             app.refresh_ghost_devices(true);
                         }
                     });
-                });
+                    },
+                );
                 ui.label(
                     RichText::new(t(lang, "GhostDesc"))
                         .size(12.0)
@@ -2046,19 +2064,27 @@ fn render_tool_missing_game_dlls(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) 
             .inner_margin(egui::Margin::symmetric(24, 14))
             .show(ui, |ui| {
                 let missing_cnt = app.missing_dlls.iter().filter(|d| !d.present).count();
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(tf(lang, "DllTitle", &[Arg::from(missing_cnt)]))
-                            .size(18.0)
-                            .strong()
-                            .color(TEXT_PRIMARY),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(t(lang, "BtnRescan")).clicked() {
-                            app.refresh_missing_dlls();
-                        }
-                    });
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 32.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.label(
+                            RichText::new(tf(lang, "DllTitle", &[Arg::from(missing_cnt)]))
+                                .size(18.0)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if secondary_action_button(
+                                ui,
+                                t(lang, "BtnRescan"),
+                                Vec2::new(112.0, 32.0),
+                            ) {
+                                app.refresh_missing_dlls();
+                            }
+                        });
+                    },
+                );
                 ui.label(
                     RichText::new(t(lang, "DllDesc"))
                         .size(12.0)
@@ -2463,7 +2489,7 @@ fn render_diag_step_card(ui: &mut Ui, step: &crate::models::DiagnosticStep) {
                 let (icon, col) = if step.ok {
                     ("✓", ACCENT_EMERALD)
                 } else {
-                    ("✕", ACCENT_DANGER)
+                    ("×", ACCENT_DANGER)
                 };
                 ui.label(RichText::new(icon).size(16.0).color(col));
                 ui.vertical(|ui| {
@@ -2597,7 +2623,8 @@ pub fn render_settings_tab(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
                                 &[Arg::from(app.config.backup_dir.display().to_string())],
                             ))
                                 .size(12.0)
-                                .color(TEXT_SECONDARY),
+                                .color(TEXT_SECONDARY)
+                                .family(latin_font_family()),
                         );
                         ui.label(
                             RichText::new(tf(
@@ -2606,7 +2633,8 @@ pub fn render_settings_tab(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
                                 &[Arg::from(app.config.download_dir.display().to_string())],
                             ))
                             .size(12.0)
-                            .color(TEXT_SECONDARY),
+                            .color(TEXT_SECONDARY)
+                            .family(latin_font_family()),
                         );
                     });
 
@@ -3295,6 +3323,17 @@ fn primary_action_button(ui: &mut Ui, label: &str, size: Vec2) -> bool {
     ui.add(
         egui::Button::new(RichText::new(label).color(Color32::WHITE).size(13.5).strong())
             .fill(ACCENT_PRIMARY)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(size),
+    )
+    .clicked()
+}
+
+fn secondary_action_button(ui: &mut Ui, label: &str, size: Vec2) -> bool {
+    ui.add(
+        egui::Button::new(RichText::new(label).color(TEXT_PRIMARY).size(12.5).strong())
+            .fill(BG_CARD)
+            .stroke(Stroke::new(1.0_f32, ACCENT_PRIMARY))
             .corner_radius(CornerRadius::same(8))
             .min_size(size),
     )
