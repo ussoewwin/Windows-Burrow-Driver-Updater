@@ -1,6 +1,6 @@
 [package]
 name = "driver-updater"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2021"
 description = "Ad-free, open-source Windows driver & runtime updater built in Rust"
 license = "MIT"

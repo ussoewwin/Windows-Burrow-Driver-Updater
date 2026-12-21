@@ -4,6 +4,20 @@ All notable changes to **Windows Driver Updater** will be documented in this fil
 
 ---
 
+## v1.0.4 (2026-12-21)
+
+Built-in Model Context Protocol (MCP) server for agent control.
+
+- **Release Notes**: [v1.0.4 Release Notes](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.4)
+
+### Highlights
+- **Built-in MCP Server (`--mcp`)**: Added a stdio JSON-RPC 2.0 Model Context Protocol server (`src/mcp.rs`) supporting `initialize`, `tools/list`, `tools/call`, `ping`, resource/prompt list stubs and structured tool error results.
+- **34 Agent Tools**: Status and system (`get_status`, `get_system_summary`), drivers (`scan_drivers`, `get_driver_details`, `check_driver_updates`, `install_driver_update`), runtimes (`list_runtimes`, `install_runtime`), history, backups and restore points, diagnostics and repair (ghost devices, error devices, audio, network, display, missing DLLs, HVCI), and export/offline profile tools.
+- **Elevation Model**: Changed `app.manifest` to `asInvoker`; the GUI requests administrator elevation at startup via UAC, while `--mcp` runs with the host's privileges and executes privileged tool calls through a UAC-approved `--mcp-elevated` helper process that returns JSON results.
+- **Documentation**: Added an MCP Server section to README covering client configuration, the 34-tool surface and the elevation model.
+
+---
+
 ## v1.0.3 (2026-12-17)
 
 AMD driver update installation reliability, toast banner layout, and UI freeze fixes.
