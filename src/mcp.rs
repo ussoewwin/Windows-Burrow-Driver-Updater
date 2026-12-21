@@ -117,6 +117,13 @@ pub fn run_elevated_helper(args: &[String]) -> i32 {
 
 fn handle_message(msg: &Value) -> Option<Value> {
     if let Some(items) = msg.as_array() {
+        if items.is_empty() {
+            return Some(json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {"code": -32600, "message": "Invalid Request: empty batch"}
+            }));
+        }
         let responses: Vec<Value> = items.iter().filter_map(handle_single).collect();
         if responses.is_empty() {
             None
@@ -129,7 +136,7 @@ fn handle_message(msg: &Value) -> Option<Value> {
 }
 
 fn handle_single(msg: &Value) -> Option<Value> {
-    if !msg.is_object() {
+    if !msg.is_object() || msg.get("jsonrpc").and_then(|v| v.as_str()) != Some("2.0") {
         return Some(json!({
             "jsonrpc": "2.0",
             "id": Value::Null,
@@ -150,10 +157,10 @@ fn handle_single(msg: &Value) -> Option<Value> {
         "tools/list" => Ok(json!({"tools": tool_definitions()})),
         "tools/call" => {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let arguments = params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
+            let arguments = match params.get("arguments") {
+                None | Some(Value::Null) => json!({}),
+                Some(v) => v.clone(),
+            };
             if !is_known_tool(name) {
                 Err((-32602, format!("Unknown tool: {name}")))
             } else {
@@ -639,10 +646,65 @@ fn lang_for(cfg: &AppConfig) -> i18n::Lang {
 // ---------------------------------------------------------------------------
 
 fn call_tool_entry(name: &str, args: &Value) -> Result<Value, String> {
+    validate_tool_arguments(name, args)?;
     if requires_elevation(name) && !utils::is_elevated() {
         return call_elevated_helper(name, args);
     }
     dispatch_tool(name, args)
+}
+
+/// Validate tool arguments against the JSON schema exposed by tools/list.
+fn validate_tool_arguments(name: &str, args: &Value) -> Result<(), String> {
+    let defs = tool_definitions();
+    let def = defs
+        .iter()
+        .find(|d| d.get("name").and_then(|v| v.as_str()) == Some(name))
+        .ok_or_else(|| format!("Unknown tool: {name}"))?;
+    let schema = def
+        .get("inputSchema")
+        .ok_or_else(|| "Tool schema is missing".to_string())?;
+    let Some(obj) = args.as_object() else {
+        return Err("Tool arguments must be a JSON object".to_string());
+    };
+    if let Some(required) = schema.get("required").and_then(|v| v.as_array()) {
+        for key in required.iter().filter_map(|v| v.as_str()) {
+            if !obj.contains_key(key) {
+                return Err(format!("Missing required argument: {key}"));
+            }
+        }
+    }
+    let props = schema.get("properties").and_then(|v| v.as_object());
+    for (key, value) in obj {
+        let Some(prop) = props.and_then(|p| p.get(key)) else {
+            return Err(format!("Unknown argument: {key}"));
+        };
+        let expected = prop.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let type_ok = match expected {
+            "string" => value.is_string(),
+            "boolean" => value.is_boolean(),
+            "integer" => value.is_i64() || value.is_u64(),
+            _ => true,
+        };
+        if !type_ok {
+            return Err(format!("Argument `{key}` must be of type {expected}"));
+        }
+        if let Some(min) = prop.get("minimum").and_then(|v| v.as_i64()) {
+            let below = match (value.as_i64(), value.as_u64()) {
+                (Some(n), _) => n < min,
+                (None, Some(n)) => (n as i64) < min,
+                _ => false,
+            };
+            if below {
+                return Err(format!("Argument `{key}` must be >= {min}"));
+            }
+        }
+        if let Some(allowed) = prop.get("enum").and_then(|v| v.as_array()) {
+            if !allowed.iter().any(|a| a == value) {
+                return Err(format!("Argument `{key}` is not an allowed value"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn dispatch_tool(name: &str, args: &Value) -> Result<Value, String> {
@@ -840,8 +902,8 @@ fn tool_check_driver_updates(args: &Value) -> Result<Value, String> {
         cfg.use_vendor_official = v;
     }
     let mut drivers = driver_scanner::scan_local_drivers(&cfg)?;
-    if let Some(device_id) = arg_str(args, "device_id") {
-        drivers.retain(|d| d.device_id == device_id);
+    if let Some(device_id) = arg_str(args, "device_id").map(str::trim) {
+        drivers.retain(|d| d.device_id.eq_ignore_ascii_case(device_id));
         if drivers.is_empty() {
             return Err(format!("Device not found: {device_id}"));
         }
@@ -872,7 +934,7 @@ fn tool_get_driver_details(args: &Value) -> Result<Value, String> {
     let drivers = driver_scanner::scan_local_drivers(&cfg)?;
     drivers
         .into_iter()
-        .find(|d| d.device_id == device_id)
+        .find(|d| d.device_id.eq_ignore_ascii_case(device_id))
         .map(|d| serde_json::to_value(d).map_err(|e| e.to_string()))
         .unwrap_or_else(|| Err(format!("Device not found: {device_id}")))
 }
@@ -971,7 +1033,7 @@ fn tool_install_driver_update(args: &Value) -> Result<Value, String> {
     let drivers = driver_scanner::scan_local_drivers(&cfg)?;
     let mut target = drivers
         .into_iter()
-        .find(|d| d.device_id == device_id)
+        .find(|d| d.device_id.eq_ignore_ascii_case(device_id))
         .ok_or_else(|| format!("Device not found: {device_id}"))?;
     if target.update.is_none() {
         let cancel = Arc::new(AtomicBool::new(false));
@@ -995,11 +1057,16 @@ fn tool_install_driver_update(args: &Value) -> Result<Value, String> {
 }
 
 fn tool_install_runtime(args: &Value) -> Result<Value, String> {
+    let runtime_id = arg_str(args, "runtime_id");
+    let winget_id = arg_str(args, "winget_id");
+    if runtime_id.is_none() && winget_id.is_none() {
+        return Err("Provide a known runtime_id or winget_id (see list_runtimes)".to_string());
+    }
     let cfg = utils::load_config();
     let list = runtimes::scan_game_runtimes(lang_for(&cfg));
-    let target = if let Some(id) = arg_str(args, "runtime_id") {
+    let target = if let Some(id) = runtime_id {
         list.iter().find(|r| r.id == id).cloned()
-    } else if let Some(winget) = arg_str(args, "winget_id") {
+    } else if let Some(winget) = winget_id {
         list.iter()
             .find(|r| r.winget_id.eq_ignore_ascii_case(winget))
             .cloned()
@@ -1068,7 +1135,7 @@ fn find_driver_by_id(device_id: &str) -> Result<DriverInfo, String> {
     let drivers = driver_scanner::scan_local_drivers(&cfg)?;
     drivers
         .into_iter()
-        .find(|d| d.device_id == device_id)
+        .find(|d| d.device_id.eq_ignore_ascii_case(device_id.trim()))
         .ok_or_else(|| format!("Device not found: {device_id}"))
 }
 
@@ -1257,6 +1324,25 @@ mod tests {
     fn tools_call_unknown_tool_returns_error() {
         let args = json!({"device_id": "x"});
         assert!(dispatch_tool("no_such_tool", &args).is_err());
+    }
+
+    #[test]
+    fn validate_tool_arguments_rejects_unknown_and_wrong_typed_args() {
+        assert!(validate_tool_arguments("get_status", &json!({"extra": 1})).is_err());
+        assert!(validate_tool_arguments("scan_drivers", &json!({"signed_only": "yes"})).is_err());
+        assert!(validate_tool_arguments("scan_drivers", &json!({"signed_only": true})).is_ok());
+        assert!(validate_tool_arguments("get_update_history", &json!({"limit": 0})).is_err());
+        assert!(validate_tool_arguments("get_update_history", &json!({"limit": 10})).is_ok());
+        assert!(validate_tool_arguments("get_driver_details", &json!({})).is_err());
+        assert!(validate_tool_arguments("get_driver_details", &json!({"device_id": "x"})).is_ok());
+    }
+
+    #[test]
+    fn empty_batch_and_bad_jsonrpc_version_return_invalid_request() {
+        let empty = handle_message(&json!([])).unwrap();
+        assert_eq!(empty["error"]["code"], -32600);
+        let bad = handle_message(&json!({"jsonrpc": "1.0", "id": 1, "method": "ping"})).unwrap();
+        assert_eq!(bad["error"]["code"], -32600);
     }
 
     #[test]
