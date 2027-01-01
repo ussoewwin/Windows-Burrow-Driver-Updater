@@ -292,7 +292,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "check_driver_updates",
-            "Check for driver updates using Windows Update Agent, vendor official APIs (NVIDIA / AMD) and Microsoft Update Catalog. Can be slow because the catalog is searched per device. Returns update candidates with source and download URLs. Provide device_id to check only one device.",
+            "Check for driver updates using Windows Update Agent, vendor official APIs (NVIDIA GPU, AMD GPU, AMD Chipset Software package) and Microsoft Update Catalog. Can be slow because the catalog is searched per device. Returns update candidates with source and download URLs. Provide device_id to check only one device (use AMD\\CHIPSET_SOFTWARE\\PACKAGE for the AMD Chipset Software package).",
             schema(
                 json!({
                     "device_id": {"type": "string", "description": "Check only this device id (as returned by scan_drivers)."},
@@ -1131,6 +1131,11 @@ fn tool_delete_backup(args: &Value) -> Result<Value, String> {
 }
 
 fn find_driver_by_id(device_id: &str) -> Result<DriverInfo, String> {
+    if crate::vendor_catalog::is_amd_chipset_package(device_id) {
+        return Err(format!(
+            "Package bundle entry does not support per-device backup, rollback or uninstall: {device_id}"
+        ));
+    }
     let cfg = utils::load_config();
     let drivers = driver_scanner::scan_local_drivers(&cfg)?;
     drivers

@@ -113,6 +113,7 @@ fn search_wua_native() -> Result<Vec<(Vec<String>, DriverUpdateCandidate)>, Stri
                     source: UpdateSource::WindowsUpdate,
                     download_urls: Vec::new(),
                     whql_signed: true,
+                    sha256: String::new(),
                 },
             ));
         }
@@ -221,6 +222,7 @@ try {
                 source: UpdateSource::WindowsUpdate,
                 download_urls: Vec::new(),
                 whql_signed: true,
+                sha256: String::new(),
             },
         ));
     }
@@ -384,6 +386,7 @@ fn fetch_catalog_entries_for_hwid(
             source: UpdateSource::MicrosoftCatalog,
             download_urls: Vec::new(),
             whql_signed: !is_non_whql,
+            sha256: String::new(),
         });
     }
 
@@ -513,6 +516,16 @@ pub fn check_updates_for_drivers<F>(
         on_progress(0.18, t(lang, "ScanVendorChecking").to_string());
         for drv in drivers.iter_mut() {
             if drv.status == DriverStatus::Ignored || cancel.load(AtomicOrdering::Relaxed) {
+                continue;
+            }
+            if crate::vendor_catalog::is_amd_chipset_package(&drv.device_id) {
+                if let Some(cand) = crate::vendor_catalog::query_amd_chipset_official_update(
+                    &client,
+                    &drv.driver_version,
+                ) {
+                    drv.update = Some(cand);
+                    drv.status = DriverStatus::Outdated;
+                }
                 continue;
             }
             if let Some(cand) =

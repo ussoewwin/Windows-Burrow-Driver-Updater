@@ -32,18 +32,31 @@ pub fn is_ignored_pseudo_device(device_id: &str, hardware_ids: &[String]) -> boo
 /// Enumerate all installed PnP drivers using native Windows SetupAPI (fast, zero-PowerShell),
 /// falling back to PowerShell CIM only if native enumeration yields nothing.
 pub fn scan_local_drivers(config: &AppConfig) -> Result<Vec<DriverInfo>, String> {
-    #[cfg(windows)]
-    {
-        if let Some(mut drivers) = scan_local_drivers_native(config) {
-            if !drivers.is_empty() {
-                sort_drivers(&mut drivers);
-                return Ok(drivers);
+    let mut drivers = {
+        #[cfg(windows)]
+        {
+            if let Some(native) = scan_local_drivers_native(config) {
+                if !native.is_empty() {
+                    native
+                } else {
+                    scan_local_drivers_powershell(config)?
+                }
+            } else {
+                scan_local_drivers_powershell(config)?
             }
         }
+        #[cfg(not(windows))]
+        {
+            scan_local_drivers_powershell(config)?
+        }
+    };
+    // Package-level AMD Chipset Software entry (kept separate from PnP entries by
+    // its dedicated device_id, empty hardware_ids and empty inf_name).
+    if let Some(pkg) = crate::vendor_catalog::amd_chipset_package_driver(config) {
+        drivers.push(pkg);
     }
-    let mut fallback = scan_local_drivers_powershell(config)?;
-    sort_drivers(&mut fallback);
-    Ok(fallback)
+    sort_drivers(&mut drivers);
+    Ok(drivers)
 }
 
 #[cfg(windows)]

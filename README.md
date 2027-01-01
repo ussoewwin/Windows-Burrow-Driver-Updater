@@ -131,7 +131,7 @@ Open the **Tools** tab in the left sidebar to access 10 built-in utilities:
 - **Fast Native PnP Enumeration**: Uses Windows `SetupAPI` (`SetupDiGetClassDevsW` / `SetupDiEnumDeviceInfo`) with direct registry metadata lookup (`HKLM\SYSTEM\CurrentControlSet\Control\Class`), falling back automatically to CIM if needed.
 - **3-Source Driver Matching**:
   - **Windows Update Agent (Native COM)**: Direct `IUpdateSession` / `IWindowsDriverUpdate` integration with strict Hardware ID matching.
-  - **Vendor Official APIs**: Direct WHQL lookup for supported third-party hardware (e.g., NVIDIA official driver service).
+  - **Vendor Official APIs**: Direct WHQL lookup for supported third-party hardware (NVIDIA GPU official driver service, AMD GPU official Adrenalin release feed, and **AMD Chipset Software** package updates via AMD's official chipset `VersionInfo.xml` manifest with SHA-256 verification).
   - **Microsoft Update Catalog**: Deterministic, deduplicated unique-HWID 2-stage fallback search (Specific HWID → Base `PCI\VEN_&DEV_` / `USB\VID_&PID_` / `HDAUDIO\FUNC_01&VEN_&DEV_` / `HID\VID_&PID_`) with polite concurrency and exponential backoff retry.
 - **Safe Silent Installation**: Downloads `.cab` / official packages, extracts via `expand.exe`, and installs cleanly via `pnputil.exe /add-driver ... /subdirs /install`.
 - **Full User Control**: Per-device ignore list, optional post-update auto-reboot, and configurable System Restore Point creation (**disabled by default**, toggleable in Settings).

@@ -1,5 +1,5 @@
 use crate::catalog::{build_http_client, resolve_catalog_download_urls};
-use crate::models::{AppConfig, DriverInfo, UpdateSource};
+use crate::models::{AppConfig, DriverInfo, DriverUpdateCandidate, UpdateSource};
 use crate::utils::{run_hidden_command, run_powershell};
 use std::fs;
 use std::io::{Read, Write};
@@ -34,6 +34,15 @@ where
             Ok("Windows Update 経由でインストール完了".to_string())
         }
         UpdateSource::VendorOfficial(vendor) => {
+            if crate::vendor_catalog::is_amd_chipset_package(&driver.device_id) {
+                return install_amd_chipset_package(
+                    driver,
+                    candidate,
+                    config,
+                    cancel,
+                    on_progress,
+                );
+            }
             let url = candidate
                 .download_urls
                 .first()
@@ -206,6 +215,177 @@ where
     Ok(())
 }
 
+fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let path_s = path.to_string_lossy().replace('\'', "''");
+        let script =
+            format!("(Get-FileHash -Algorithm SHA256 -LiteralPath '{path_s}').Hash");
+        let (ok, stdout, stderr) = run_powershell(&script)?;
+        if !ok {
+            return Err(format!("Get-FileHash 失敗: {stderr}"));
+        }
+        let hash = stdout.trim().to_ascii_lowercase();
+        if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            Ok(hash)
+        } else {
+            Err(format!("SHA-256 の出力形式が不正です: {hash}"))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Windows環境のみ対応しています".to_string())
+    }
+}
+
+/// Download AMD Chipset Software from the candidate URLs in order and accept only
+/// a file that is a PE executable and matches AMD's published SHA-256 checksum.
+/// HTML pages (e.g. Download-Incomplete responses) and wrong payloads are rejected
+/// before anything is executed.
+fn download_verified_amd_chipset_exe<F>(
+    candidate: &DriverUpdateCandidate,
+    dest_dir: &Path,
+    cancel: &Arc<AtomicBool>,
+    on_progress: &mut F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(f32, String),
+{
+    if candidate.sha256.trim().is_empty() {
+        return Err("AMD チップセット更新に SHA-256 チェックサムがありません".to_string());
+    }
+    if candidate.download_urls.is_empty() {
+        return Err("AMD チップセット公式ダウンロードURLがありません".to_string());
+    }
+    fs::create_dir_all(dest_dir).map_err(|e| format!("作業フォルダ作成失敗: {e}"))?;
+
+    let mut errors: Vec<String> = Vec::new();
+    for url in &candidate.download_urls {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("キャンセルされました".to_string());
+        }
+        let raw_name = url
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .split('?')
+            .next()
+            .unwrap_or("");
+        let clean_name: String = raw_name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+            .collect();
+        let filename = if clean_name.to_ascii_lowercase().ends_with(".exe") {
+            clean_name
+        } else {
+            format!("amd_chipset_software_{}.exe", candidate.version)
+        };
+        let file_path = dest_dir.join(&filename);
+
+        match download_file_with_progress(url, &file_path, cancel, |p| {
+            on_progress(
+                0.05 + p * 0.70,
+                format!(
+                    "AMD チップセット公式パッケージをダウンロード中: {} ({:.0}%)",
+                    candidate.version,
+                    p * 100.0
+                ),
+            );
+        }) {
+            Ok(()) => {}
+            Err(e) => {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = fs::remove_file(&file_path);
+                    return Err("キャンセルされました".to_string());
+                }
+                errors.push(format!("{url}: {e}"));
+                continue;
+            }
+        }
+
+        if ensure_windows_executable(&file_path).is_err() {
+            let _ = fs::remove_file(&file_path);
+            errors.push(format!("{url}: 実行ファイル形式ではありません"));
+            continue;
+        }
+
+        match sha256_file_hex(&file_path) {
+            Ok(hash) if hash.eq_ignore_ascii_case(candidate.sha256.trim()) => {
+                return Ok(file_path);
+            }
+            Ok(_) => {
+                errors.push(format!("{url}: SHA-256 が公式値と一致しません"));
+            }
+            Err(e) => {
+                errors.push(format!("{url}: {e}"));
+            }
+        }
+        let _ = fs::remove_file(&file_path);
+    }
+
+    Err(format!(
+        "AMD チップセット公式インストーラーを取得できませんでした（AMD 配布サーバーで未公開の可能性があります）: {}",
+        errors.join(" ; ")
+    ))
+}
+
+fn install_amd_chipset_package<F>(
+    driver: &DriverInfo,
+    candidate: &DriverUpdateCandidate,
+    config: &AppConfig,
+    cancel: &Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(f32, String),
+{
+    let safe_id: String = candidate
+        .update_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(40)
+        .collect();
+    let work_dir = config.download_dir.join(&safe_id);
+    let file_path =
+        download_verified_amd_chipset_exe(candidate, &work_dir, cancel, &mut on_progress)?;
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err("ユーザーによりキャンセルされました".to_string());
+    }
+
+    // Official AMD chipset CLI silent install switch is `/S` (documented in AMD
+    // Chipset Driver release notes "Installation using the Command Line Interface").
+    on_progress(
+        0.80,
+        "AMD チップセット公式インストーラーをサイレント実行中 (/S)...".to_string(),
+    );
+    let mut cmd = std::process::Command::new(&file_path);
+    cmd.arg("/S");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(crate::utils::CREATE_NO_WINDOW);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("AMD チップセットインストーラー起動失敗 (os error): {e}"))?;
+    let code = output.status.code();
+    // 0 = success, 3010 = success (reboot required)
+    if output.status.success() || code == Some(3010) {
+        on_progress(1.0, format!("{} の更新が完了しました", driver.device_name));
+        if code == Some(3010) {
+            Ok("AMD チップセットパッケージをインストールしました（反映にはPCの再起動が必要です）"
+                .to_string())
+        } else {
+            Ok("AMD チップセットパッケージからインストール完了".to_string())
+        }
+    } else {
+        Err(format!(
+            "AMD チップセットインストーラー実行エラー (exit code: {code:?})"
+        ))
+    }
+}
+
 pub fn extract_cab(cab_path: &Path, dest_dir: &Path) -> Result<(), String> {
     let cab_s = cab_path.to_string_lossy();
     let dest_s = dest_dir.to_string_lossy();
@@ -345,6 +525,16 @@ pub fn download_driver_package_only(
         .update
         .as_ref()
         .ok_or_else(|| "更新候補がありません".to_string())?;
+
+    if crate::vendor_catalog::is_amd_chipset_package(&driver.device_id) {
+        let dir = dest_root.join("AMD_Chipset_Software");
+        let mut noop = |_: f32, _: String| {};
+        let file_path =
+            download_verified_amd_chipset_exe(cand, &dir, cancel, &mut noop)?;
+        fs::write(dir.join("silent_args.txt"), "/S")
+            .map_err(|e| format!("silent_args.txt 作成失敗: {e}"))?;
+        return Ok(file_path);
+    }
 
     let url = match &cand.source {
         UpdateSource::VendorOfficial(_) => cand

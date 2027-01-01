@@ -1,4 +1,4 @@
-use crate::models::{DriverInfo, DriverUpdateCandidate, UpdateSource};
+use crate::models::{AppConfig, DriverInfo, DriverStatus, DriverUpdateCandidate, UpdateSource};
 use crate::utils::{compare_versions, normalize_driver_date};
 use regex::Regex;
 use reqwest::blocking::Client;
@@ -206,6 +206,7 @@ fn query_nvidia_official_driver(
         source: UpdateSource::VendorOfficial("NVIDIA".to_string()),
         download_urls: vec![dl_url],
         whql_signed: whql_only,
+        sha256: String::new(),
     })
 }
 
@@ -371,6 +372,240 @@ fn query_amd_official_driver(
         source: UpdateSource::VendorOfficial("AMD".to_string()),
         download_urls: latest.download_url.into_iter().collect(),
         whql_signed: latest.whql,
+        sha256: String::new(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// AMD Chipset Software bundle update check (dedicated package-level path).
+// Separate from AMD GPU (Display class) checks above: the chipset bundle version
+// (e.g. 8.11.26.148) is not any single PnP DriverVersion. The installed version
+// comes from the Windows uninstall registry, and AMD publishes the latest version
+// and SHA-256 checksum in its official chipset VersionInfo.xml manifest.
+// ---------------------------------------------------------------------------
+
+pub const AMD_CHIPSET_DEVICE_ID: &str = "AMD\\CHIPSET_SOFTWARE\\PACKAGE";
+const AMD_CHIPSET_NAME: &str = "AMD Chipset Software";
+const AMD_CHIPSET_VERSION_INFO_URL: &str =
+    "https://drivers.amd.com/drivers/installer/chipset/VersionInfo.xml";
+
+pub fn is_amd_chipset_package(device_id: &str) -> bool {
+    device_id.trim().eq_ignore_ascii_case(AMD_CHIPSET_DEVICE_ID)
+}
+
+struct AmdChipsetRelease {
+    version: String,
+    date: String,
+    size_str: String,
+    release_notes_url: String,
+    sha256: String,
+}
+
+fn xml_tag_value(xml: &str, tag: &str) -> Option<String> {
+    let re = Regex::new(&format!(r"<{tag}>\s*([^<]+?)\s*</{tag}>")).ok()?;
+    re.captures(xml)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Parse AMD's DD/MM/YYYY ReleaseDate (e.g. "28/12/2026") to YYYY/MM/DD.
+/// Must be explicit because normalize_driver_date treats M/D/YYYY as month-first.
+fn parse_ddmmyyyy_to_ymd(raw: &str) -> Option<String> {
+    let parts: Vec<&str> = raw.trim().split('/').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let d: u32 = parts[0].trim().parse().ok()?;
+    let m: u32 = parts[1].trim().parse().ok()?;
+    let y: u32 = parts[2].trim().parse().ok()?;
+    if !(1..=31).contains(&d) || !(1..=12).contains(&m) || y < 2000 {
+        return None;
+    }
+    Some(format!("{y:04}/{m:02}/{d:02}"))
+}
+
+fn parse_amd_chipset_version_info(xml: &str) -> Option<AmdChipsetRelease> {
+    let version = xml_tag_value(xml, "Version")?;
+    if version.is_empty()
+        || !version.contains('.')
+        || !version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return None;
+    }
+    // Require the SHA-256 checksum from AMD's official manifest so installation
+    // never runs an unverified payload.
+    let sha256 = xml_tag_value(xml, "Checksum")?.to_ascii_lowercase();
+    if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    let raw_date = xml_tag_value(xml, "ReleaseDate").unwrap_or_default();
+    let date = parse_ddmmyyyy_to_ymd(&raw_date).unwrap_or_else(|| normalize_driver_date(&raw_date));
+    let size_str = xml_tag_value(xml, "InstallerSize").unwrap_or_else(|| "—".to_string());
+    let release_notes_url = xml_tag_value(xml, "ReleaseNotes").unwrap_or_default();
+
+    Some(AmdChipsetRelease {
+        version,
+        date,
+        size_str,
+        release_notes_url,
+        sha256,
+    })
+}
+
+/// Build ordered official installer URLs: release-notes direct .exe link(s) first,
+/// then AMD's canonical chipset filename patterns for the version. Root directory
+/// links such as https://drivers.amd.com/drivers/ are never accepted as a file.
+fn build_amd_chipset_download_urls(
+    release_notes_html: Option<&str>,
+    version: &str,
+) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    if let Some(html) = release_notes_html {
+        if let Ok(re) = Regex::new(r#"https://drivers\.amd\.com/[^"'<>\s]+\.exe"#) {
+            let found: Vec<String> = re
+                .find_iter(html)
+                .map(|m| m.as_str().to_string())
+                .filter(|u| {
+                    u.rsplit('/')
+                        .next()
+                        .map(|f| f.len() > 4 && f.to_ascii_lowercase().ends_with(".exe"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            for u in &found {
+                let low = u.to_ascii_lowercase();
+                if (low.contains("chipset") || low.contains("software") || u.contains(version))
+                    && !urls.contains(u)
+                {
+                    urls.push(u.clone());
+                }
+            }
+        }
+    }
+    for canonical in [
+        format!("https://drivers.amd.com/drivers/amd_chipset_software_{version}.exe"),
+        format!("https://drivers.amd.com/drivers/amd_software_{version}.exe"),
+    ] {
+        if !urls.contains(&canonical) {
+            urls.push(canonical);
+        }
+    }
+    urls
+}
+
+/// Read the installed AMD Chipset Software bundle version (and install date) from
+/// the uninstall registry (64-bit and 32-bit views), without touching driver INF keys.
+fn installed_amd_chipset_package() -> Option<(String, String)> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+        use winreg::RegKey;
+
+        fn find_in_views(display_names: &[&str]) -> Option<(String, String)> {
+            let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+            let bases = [
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            ];
+            for base in bases {
+                let Ok(key) = hklm.open_subkey_with_flags(base, KEY_READ) else {
+                    continue;
+                };
+                for sub in key.enum_keys().flatten() {
+                    let Ok(entry) = key.open_subkey_with_flags(&sub, KEY_READ) else {
+                        continue;
+                    };
+                    let name: String = entry.get_value("DisplayName").unwrap_or_default();
+                    if !display_names.iter().any(|n| name.trim().eq_ignore_ascii_case(n)) {
+                        continue;
+                    }
+                    let ver: String = entry.get_value("DisplayVersion").unwrap_or_default();
+                    let ver = ver.trim().to_string();
+                    if ver.is_empty() {
+                        continue;
+                    }
+                    let install_date: String = entry.get_value("InstallDate").unwrap_or_default();
+                    let date = if install_date.trim().is_empty() {
+                        "—".to_string()
+                    } else {
+                        normalize_driver_date(&install_date)
+                    };
+                    return Some((ver, date));
+                }
+            }
+            None
+        }
+
+        find_in_views(&["AMD Chipset Software"])
+            .or_else(|| find_in_views(&["AMD_Chipset_Drivers"]))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Build the package-level DriverInfo row representing installed AMD Chipset Software.
+/// `hardware_ids` and `inf_name` are intentionally empty so neither WUA nor MS Catalog
+/// per-HWID matching nor pnputil single-INF operations can misapply to this bundle row.
+pub fn amd_chipset_package_driver(config: &AppConfig) -> Option<DriverInfo> {
+    let (version, date) = installed_amd_chipset_package()?;
+    let status = if config.ignored_device_ids.iter().any(|id| is_amd_chipset_package(id)) {
+        DriverStatus::Ignored
+    } else {
+        DriverStatus::UpToDate
+    };
+    Some(DriverInfo {
+        device_name: AMD_CHIPSET_NAME.to_string(),
+        device_class: "Chipset".to_string(),
+        manufacturer: "Advanced Micro Devices, Inc.".to_string(),
+        provider: "Advanced Micro Devices, Inc.".to_string(),
+        driver_version: version,
+        driver_date: date,
+        inf_name: String::new(),
+        device_id: AMD_CHIPSET_DEVICE_ID.to_string(),
+        hardware_ids: Vec::new(),
+        is_signed: true,
+        problem_code: 0,
+        status,
+        update: None,
+    })
+}
+
+pub fn query_amd_chipset_official_update(
+    client: &Client,
+    installed_version: &str,
+) -> Option<DriverUpdateCandidate> {
+    let installed = installed_version.trim();
+    if installed.is_empty() {
+        return None;
+    }
+    let xml = fetch_text(client, AMD_CHIPSET_VERSION_INFO_URL)?;
+    let latest = parse_amd_chipset_version_info(&xml)?;
+    if compare_versions(&latest.version, installed) != Ordering::Greater {
+        return None;
+    }
+
+    let notes_html = if latest.release_notes_url.starts_with("https://www.amd.com/") {
+        fetch_text(client, &latest.release_notes_url)
+    } else {
+        None
+    };
+    let download_urls =
+        build_amd_chipset_download_urls(notes_html.as_deref(), &latest.version);
+
+    Some(DriverUpdateCandidate {
+        title: format!("AMD Chipset Software {}", latest.version),
+        update_id: format!("amd-chipset-{}", latest.version),
+        version: latest.version,
+        date: latest.date,
+        size_str: latest.size_str,
+        source: UpdateSource::VendorOfficial("AMD".to_string()),
+        download_urls,
+        whql_signed: true,
+        sha256: latest.sha256,
     })
 }
 
@@ -428,5 +663,80 @@ mod tests {
         assert!(!is_legacy_amd_gpu_name("AMD Radeon(TM) Graphics"));
         assert!(!is_legacy_amd_gpu_name("AMD Radeon RX 7900 XTX"));
         assert!(!is_legacy_amd_gpu_name("AMD Radeon RX 5700 XT"));
+    }
+
+    #[test]
+    fn amd_chipset_version_info_parses_version_ddmmyyyy_date_and_checksum() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<product label="AMD Chipset Installer">
+  <Version>8.12.22.220</Version>
+  <ReleaseDate>28/12/2026</ReleaseDate>
+  <InstallerSize>78MB</InstallerSize>
+  <ReleaseNotes>https://www.amd.com/en/resources/support-articles/release-notes/RN-RYZEN-CHIPSET-8-12-22-220.html</ReleaseNotes>
+  <Checksum>8E6D1F2C1344C9384CB9F741186C890261E1E6173FB7CDF4661DD8C3D796FB95</Checksum>
+</product>"#;
+        let latest = parse_amd_chipset_version_info(xml).unwrap();
+        assert_eq!(latest.version, "8.12.22.220");
+        assert_eq!(latest.date, "2026/12/28");
+        assert_eq!(latest.size_str, "78MB");
+        assert_eq!(
+            latest.sha256,
+            "8e6d1f2c1344c9384cb9f741186c890261e1e6173fb7cdf4661dd8c3d796fb95"
+        );
+        assert!(latest.release_notes_url.ends_with("RN-RYZEN-CHIPSET-8-12-22-220.html"));
+    }
+
+    #[test]
+    fn amd_chipset_version_info_requires_valid_version_and_sha256() {
+        assert!(parse_amd_chipset_version_info("<Version>8.12.22.220</Version>").is_none());
+        let bad_hash = r#"<Version>8.12.22.220</Version><Checksum>nothex</Checksum>"#;
+        assert!(parse_amd_chipset_version_info(bad_hash).is_none());
+        let bad_ver = format!(
+            "<Version>latest</Version><Checksum>{}</Checksum>",
+            "a".repeat(64)
+        );
+        assert!(parse_amd_chipset_version_info(&bad_ver).is_none());
+        assert_eq!(parse_ddmmyyyy_to_ymd("28/12/2026").as_deref(), Some("2026/12/28"));
+        assert_eq!(parse_ddmmyyyy_to_ymd("05/01/2027").as_deref(), Some("2027/01/05"));
+        assert_eq!(parse_ddmmyyyy_to_ymd("28/13/2026"), None);
+    }
+
+    #[test]
+    fn amd_chipset_download_urls_skip_root_link_and_add_canonical_urls() {
+        // Current AMD release notes carry a broken root-directory link: reject it as a file.
+        let broken_notes = r#"<a href="https://drivers.amd.com/drivers/">AMD Ryzen Chipset Driver</a>"#;
+        let urls = build_amd_chipset_download_urls(Some(broken_notes), "8.12.22.220");
+        assert_eq!(
+            urls.first().map(String::as_str),
+            Some("https://drivers.amd.com/drivers/amd_chipset_software_8.12.22.220.exe")
+        );
+        assert!(!urls.iter().any(|u| u.ends_with("/drivers/")));
+
+        let good_notes = r#"<a href="https://drivers.amd.com/drivers/amd_chipset_software_8.12.22.220.exe">Download</a>"#;
+        let urls_ok = build_amd_chipset_download_urls(Some(good_notes), "8.12.22.220");
+        assert_eq!(urls_ok.len(), 2);
+        assert_eq!(
+            urls_ok[0],
+            "https://drivers.amd.com/drivers/amd_chipset_software_8.12.22.220.exe"
+        );
+        assert_eq!(
+            urls_ok[1],
+            "https://drivers.amd.com/drivers/amd_software_8.12.22.220.exe"
+        );
+    }
+
+    #[test]
+    fn amd_chipset_bundle_version_uses_strict_numeric_comparison() {
+        assert_eq!(
+            compare_versions("8.12.22.220", "8.11.26.148"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("8.12.22.220", "8.12.22.220"),
+            Ordering::Equal
+        );
+        assert_eq!(compare_versions("8.12.22.220", "8.13.1.1"), Ordering::Less);
+        assert!(is_amd_chipset_package("amd\\chipset_software\\package"));
+        assert!(!is_amd_chipset_package(r"PCI\VEN_1022&DEV_1649"));
     }
 }

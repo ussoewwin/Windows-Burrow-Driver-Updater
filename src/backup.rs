@@ -157,6 +157,12 @@ pub fn uninstall_device_driver(
     device_name: &str,
     backup_root: &Path,
 ) -> Result<String, String> {
+    if crate::vendor_catalog::is_amd_chipset_package(device_id) {
+        return Err(
+            "チップセットパッケージは個別デバイスではないため、この操作の対象外です（更新のみ対応）"
+                .to_string(),
+        );
+    }
     if inf_name.to_lowercase().starts_with("oem") {
         let _ = backup_single_driver(inf_name, device_name, backup_root);
         let (ok, stdout, stderr) =
@@ -185,6 +191,12 @@ pub fn rollback_device_driver(
     device_name: &str,
     backup_root: &Path,
 ) -> Result<String, String> {
+    if crate::vendor_catalog::is_amd_chipset_package(device_id) {
+        return Err(
+            "チップセットパッケージは個別デバイスではないため、この操作の対象外です（更新のみ対応）"
+                .to_string(),
+        );
+    }
     // 1. Try Windows native DiRollbackDriver (same engine as Device Manager "Roll Back Driver")
     #[cfg(windows)]
     {

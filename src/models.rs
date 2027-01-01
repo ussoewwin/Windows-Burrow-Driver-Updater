@@ -22,6 +22,8 @@ pub struct DriverUpdateCandidate {
     pub source: UpdateSource,
     pub download_urls: Vec<String>,
     pub whql_signed: bool,
+    #[serde(default)]
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

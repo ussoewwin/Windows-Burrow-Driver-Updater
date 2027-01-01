@@ -2805,39 +2805,41 @@ fn render_driver_context_menu(
             ui.close_menu();
         }
 
-        // Context-aware quick repair action by device class
-        let cls = drv.device_class.to_ascii_lowercase();
-        if cls.contains("net") || cls.contains("wifi") || cls.contains("bluetooth") {
-            if ui.button(t(lang, "MenuFixNetwork")).clicked() {
-                *row_action = Some(DriverRowAction::OpenNetworkFix);
+        if !crate::vendor_catalog::is_amd_chipset_package(&drv.device_id) {
+            // Context-aware quick repair action by device class
+            let cls = drv.device_class.to_ascii_lowercase();
+            if cls.contains("net") || cls.contains("wifi") || cls.contains("bluetooth") {
+                if ui.button(t(lang, "MenuFixNetwork")).clicked() {
+                    *row_action = Some(DriverRowAction::OpenNetworkFix);
+                    ui.close_menu();
+                }
+            } else if cls.contains("media") || cls.contains("audio") || cls.contains("sound") {
+                if ui.button(t(lang, "MenuFixAudio")).clicked() {
+                    *row_action = Some(DriverRowAction::OpenAudioFix);
+                    ui.close_menu();
+                }
+            } else if cls.contains("display") || cls.contains("monitor") {
+                if ui.button(t(lang, "MenuFixDisplay")).clicked() {
+                    *row_action = Some(DriverRowAction::OpenDisplayFix);
+                    ui.close_menu();
+                }
+            } else if ui.button(t(lang, "MenuRestartDev")).clicked() {
+                *row_action = Some(DriverRowAction::RestartDevice(drv.device_id.clone()));
                 ui.close_menu();
             }
-        } else if cls.contains("media") || cls.contains("audio") || cls.contains("sound") {
-            if ui.button(t(lang, "MenuFixAudio")).clicked() {
-                *row_action = Some(DriverRowAction::OpenAudioFix);
-                ui.close_menu();
-            }
-        } else if cls.contains("display") || cls.contains("monitor") {
-            if ui.button(t(lang, "MenuFixDisplay")).clicked() {
-                *row_action = Some(DriverRowAction::OpenDisplayFix);
-                ui.close_menu();
-            }
-        } else if ui.button(t(lang, "MenuRestartDev")).clicked() {
-            *row_action = Some(DriverRowAction::RestartDevice(drv.device_id.clone()));
-            ui.close_menu();
-        }
 
-        if ui.button(t(lang, "MenuRollback")).clicked() {
-            *row_action = Some(DriverRowAction::Rollback(drv.clone()));
-            ui.close_menu();
-        }
-        if ui.button(t(lang, "MenuUninstall")).clicked() {
-            *row_action = Some(DriverRowAction::Uninstall(drv.clone()));
-            ui.close_menu();
-        }
-        if ui.button(t(lang, "MenuBackupOne")).clicked() {
-            *row_action = Some(DriverRowAction::BackupSingle(drv.clone()));
-            ui.close_menu();
+            if ui.button(t(lang, "MenuRollback")).clicked() {
+                *row_action = Some(DriverRowAction::Rollback(drv.clone()));
+                ui.close_menu();
+            }
+            if ui.button(t(lang, "MenuUninstall")).clicked() {
+                *row_action = Some(DriverRowAction::Uninstall(drv.clone()));
+                ui.close_menu();
+            }
+            if ui.button(t(lang, "MenuBackupOne")).clicked() {
+                *row_action = Some(DriverRowAction::BackupSingle(drv.clone()));
+                ui.close_menu();
+            }
         }
 
         ui.separator();
