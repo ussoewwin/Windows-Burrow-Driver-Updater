@@ -547,7 +547,11 @@ pub fn check_updates_for_drivers<F>(
         for (i, d) in drivers.iter().enumerate() {
             if d.status == DriverStatus::Ignored
                 || d.update.is_some()
-                || is_generic_microsoft_system_device(&d.device_class, &d.provider)
+                || crate::chipset_catalog::should_skip_ms_catalog_for_generic_ms_device(
+                    &d.device_class,
+                    &d.provider,
+                    &d.hardware_ids,
+                )
             {
                 continue;
             }
@@ -664,7 +668,7 @@ pub fn check_updates_for_drivers<F>(
     on_progress(1.0, t(lang, "ScanComplete").to_string());
 }
 
-fn is_generic_microsoft_system_device(class: &str, provider: &str) -> bool {
+pub(crate) fn is_generic_microsoft_system_device(class: &str, provider: &str) -> bool {
     let c = class.to_lowercase();
     let p = provider.to_lowercase();
     p == "microsoft"

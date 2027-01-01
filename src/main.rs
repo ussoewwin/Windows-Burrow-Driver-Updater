@@ -2,6 +2,7 @@
 
 mod backup;
 mod catalog;
+mod chipset_catalog;
 mod driver_scanner;
 mod i18n;
 mod installer;

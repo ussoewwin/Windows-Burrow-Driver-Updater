@@ -292,7 +292,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "check_driver_updates",
-            "Check for driver updates using Windows Update Agent, vendor official APIs (NVIDIA GPU, AMD GPU, AMD Chipset Software package) and Microsoft Update Catalog. Can be slow because the catalog is searched per device. Returns update candidates with source and download URLs. Provide device_id to check only one device (use AMD\\CHIPSET_SOFTWARE\\PACKAGE for the AMD Chipset Software package).",
+            "Check for driver updates using Windows Update Agent, vendor official APIs (NVIDIA GPU, AMD GPU, AMD Chipset Software package) and Microsoft Update Catalog (including non-AMD chipset System PCI controllers matched by HWID). Can be slow because the catalog is searched per device. Returns update candidates with source and download URLs. Provide device_id to check only one device (use AMD\\CHIPSET_SOFTWARE\\PACKAGE for the AMD Chipset Software package).",
             schema(
                 json!({
                     "device_id": {"type": "string", "description": "Check only this device id (as returned by scan_drivers)."},

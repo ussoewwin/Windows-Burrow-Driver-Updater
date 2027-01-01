@@ -132,7 +132,7 @@ Open the **Tools** tab in the left sidebar to access 10 built-in utilities:
 - **3-Source Driver Matching**:
   - **Windows Update Agent (Native COM)**: Direct `IUpdateSession` / `IWindowsDriverUpdate` integration with strict Hardware ID matching.
   - **Vendor Official APIs**: Direct WHQL lookup for supported third-party hardware (NVIDIA GPU official driver service, AMD GPU official Adrenalin release feed, and **AMD Chipset Software** package updates via AMD's official chipset `VersionInfo.xml` manifest with SHA-256 verification).
-  - **Microsoft Update Catalog**: Deterministic, deduplicated unique-HWID 2-stage fallback search (Specific HWID → Base `PCI\VEN_&DEV_` / `USB\VID_&PID_` / `HDAUDIO\FUNC_01&VEN_&DEV_` / `HID\VID_&PID_`) with polite concurrency and exponential backoff retry.
+  - **Microsoft Update Catalog**: Deterministic, deduplicated unique-HWID 2-stage fallback search (Specific HWID → Base `PCI\VEN_&DEV_` / `USB\VID_&PID_` / `HDAUDIO\FUNC_01&VEN_&DEV_` / `HID\VID_&PID_`) with polite concurrency and exponential backoff retry. Non-AMD chipset System-class PCI controllers (Intel, VIA, SiS, ASMedia) are matched by HWID even when currently bound to Microsoft generic INFs (`pci.inf` / `machine.inf`), while AMD chipsets use the separate **AMD Chipset Software** package check above.
 - **Safe Silent Installation**: Downloads `.cab` / official packages, extracts via `expand.exe`, and installs cleanly via `pnputil.exe /add-driver ... /subdirs /install`.
 - **Full User Control**: Per-device ignore list, optional post-update auto-reboot, and configurable System Restore Point creation (**disabled by default**, toggleable in Settings).
 
@@ -175,6 +175,7 @@ src/
 ├── models.rs          # Core data structures & persistent AppConfig
 ├── driver_scanner.rs  # Native Windows SetupAPI PnP driver enumeration + CIM fallback
 ├── catalog.rs         # WUA COM + deduplicated MS Update Catalog engine with retry backoff
+├── chipset_catalog.rs # Non-AMD chipset System PCI detection rules (HWID Catalog lookup)
 ├── vendor_catalog.rs  # 2-stage HWID normalization & vendor official API lookup
 ├── installer.rs       # .cab download/extraction, pnputil silent install & WUA installer
 ├── runtimes.rs        # Registry runtime detection & official winget updater
