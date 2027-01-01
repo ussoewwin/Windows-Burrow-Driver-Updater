@@ -497,7 +497,7 @@ fn build_amd_chipset_download_urls(
 
 /// Read the installed AMD Chipset Software bundle version (and install date) from
 /// the uninstall registry (64-bit and 32-bit views), without touching driver INF keys.
-fn installed_amd_chipset_package() -> Option<(String, String)> {
+pub fn installed_amd_chipset_package() -> Option<(String, String)> {
     #[cfg(windows)]
     {
         use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};

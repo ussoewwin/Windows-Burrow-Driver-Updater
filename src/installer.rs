@@ -1,6 +1,6 @@
 use crate::catalog::{build_http_client, resolve_catalog_download_urls};
 use crate::models::{AppConfig, DriverInfo, DriverUpdateCandidate, UpdateSource};
-use crate::utils::{run_hidden_command, run_powershell};
+use crate::utils::{compare_versions, run_hidden_command, run_powershell};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -329,6 +329,54 @@ where
     ))
 }
 
+fn amd_chipset_version_satisfied(installed: Option<&str>, target: &str) -> bool {
+    match installed {
+        Some(v) if !v.trim().is_empty() => {
+            compare_versions(v.trim(), target.trim()) != std::cmp::Ordering::Less
+        }
+        _ => false,
+    }
+}
+
+/// Identify installer processes that belong to an active AMD Chipset Software
+/// installation. Deliberately ignores Windows Installer's idle `/V` service and
+/// unrelated `Setup.exe` instances so non-AMD installs never affect waiting.
+fn is_amd_chipset_installer_process(name: &str, context: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    let ctx = context.to_ascii_lowercase();
+    if n == "amd_chipset_drivers.exe" || n.starts_with("amd_chipset_software") {
+        return true;
+    }
+    if n == "setup.exe" || n == "msiexec.exe" {
+        return ctx.contains("chipset_software")
+            || ctx.contains("amd_chipset")
+            || ctx.contains("qtlaunch=1");
+    }
+    false
+}
+
+fn count_running_amd_chipset_installers(sys: &mut sysinfo::System) -> usize {
+    sys.refresh_all();
+    sys.processes()
+        .values()
+        .map(|p| {
+            let name = p.name().to_string_lossy().into_owned();
+            let path = p
+                .exe()
+                .map(|e| e.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let cmd = p
+                .cmd()
+                .iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (name, format!("{path} {cmd}"))
+        })
+        .filter(|(n, c)| is_amd_chipset_installer_process(n, c))
+        .count()
+}
+
 fn install_amd_chipset_package<F>(
     driver: &DriverInfo,
     candidate: &DriverUpdateCandidate,
@@ -339,6 +387,17 @@ fn install_amd_chipset_package<F>(
 where
     F: FnMut(f32, String),
 {
+    // Idempotency / retry check: a previous attempt may have finished after the
+    // outer wrapper returned early. Never reinstall if the target is already live.
+    if let Some((ver, _)) = crate::vendor_catalog::installed_amd_chipset_package() {
+        if amd_chipset_version_satisfied(Some(&ver), &candidate.version) {
+            on_progress(1.0, format!("AMD Chipset Software {ver} はインストール済みです"));
+            return Ok(format!(
+                "AMD チップセットソフトウェアは既にバージョン {ver} が適用されています"
+            ));
+        }
+    }
+
     let safe_id: String = candidate
         .update_id
         .chars()
@@ -353,36 +412,113 @@ where
         return Err("ユーザーによりキャンセルされました".to_string());
     }
 
-    // Official AMD chipset CLI silent install switch is `/S` (documented in AMD
-    // Chipset Driver release notes "Installation using the Command Line Interface").
+    // AMD's outer NSIS wrapper (`amd_chipset_software_*.exe /S`) has been measured to
+    // exit with code 2 right after the initial base MSI while its inner Qt Setup.exe
+    // and chained msiexec stages keep running in the background for several minutes
+    // and complete successfully. Therefore completion MUST be decided from process
+    // tree quiescence plus the actual installed package version in the registry,
+    // never from the direct child exit code alone.
     on_progress(
         0.80,
         "AMD チップセット公式インストーラーをサイレント実行中 (/S)...".to_string(),
     );
     let mut cmd = std::process::Command::new(&file_path);
-    cmd.arg("/S");
+    cmd.arg("/S")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(crate::utils::CREATE_NO_WINDOW);
     }
-    let output = cmd
-        .output()
-        .map_err(|e| format!("AMD チップセットインストーラー起動失敗 (os error): {e}"))?;
-    let code = output.status.code();
-    // 0 = success, 3010 = success (reboot required)
-    if output.status.success() || code == Some(3010) {
-        on_progress(1.0, format!("{} の更新が完了しました", driver.device_name));
-        if code == Some(3010) {
-            Ok("AMD チップセットパッケージをインストールしました（反映にはPCの再起動が必要です）"
-                .to_string())
-        } else {
-            Ok("AMD チップセットパッケージからインストール完了".to_string())
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("AMD チップセットインストーラーの起動に失敗しました: {e}"))?;
+
+    let start = std::time::Instant::now();
+    let timeout = std::time::Duration::from_secs(30 * 60);
+    let quiet_grace = std::time::Duration::from_secs(45);
+    let mut quiet_since: Option<std::time::Instant> = None;
+    let mut direct_exit: Option<Option<i32>> = None;
+    let mut last_progress_msg = std::time::Instant::now() - std::time::Duration::from_secs(10);
+    let mut sys = sysinfo::System::new_all();
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(
+                "キャンセルされました（起動済みの AMD インストーラーが継続する場合があります）"
+                    .to_string(),
+            );
         }
-    } else {
-        Err(format!(
-            "AMD チップセットインストーラー実行エラー (exit code: {code:?})"
-        ))
+
+        if direct_exit.is_none() {
+            if let Ok(Some(status)) = child.try_wait() {
+                direct_exit = Some(status.code());
+            }
+        }
+
+        let installed = crate::vendor_catalog::installed_amd_chipset_package()
+            .map(|(v, _)| v);
+        let active_installers = count_running_amd_chipset_installers(&mut sys);
+        let running = direct_exit.is_none() || active_installers > 0;
+
+        if running {
+            quiet_since = None;
+        } else {
+            let qs = quiet_since.get_or_insert_with(std::time::Instant::now);
+            if qs.elapsed() >= quiet_grace {
+                if amd_chipset_version_satisfied(installed.as_deref(), &candidate.version) {
+                    let ver = installed.unwrap_or_else(|| candidate.version.clone());
+                    on_progress(
+                        1.0,
+                        format!("{} の更新が完了しました", driver.device_name),
+                    );
+                    return Ok(format!(
+                        "AMD チップセットソフトウェア {ver} のインストールを確認しました"
+                    ));
+                }
+                let code_str = match direct_exit.flatten() {
+                    Some(c) => c.to_string(),
+                    None => "不明".to_string(),
+                };
+                let cur = installed.unwrap_or_else(|| "取得不可".to_string());
+                return Err(format!(
+                    "AMD チップセットのインストールが完了していません（インストーラー終了コード: {code_str}、現在の導入版: {cur}、対象版: {}）",
+                    candidate.version
+                ));
+            }
+        }
+
+        if start.elapsed() >= timeout {
+            if amd_chipset_version_satisfied(installed.as_deref(), &candidate.version) {
+                let ver = installed.unwrap_or_else(|| candidate.version.clone());
+                return Ok(format!(
+                    "AMD チップセットソフトウェア {ver} のインストールを確認しました"
+                ));
+            }
+            let cur = installed.unwrap_or_else(|| "取得不可".to_string());
+            return Err(format!(
+                "AMD チップセットのインストールがタイムアウトしました（経過 {} 秒、現在の導入版: {cur}、対象版: {}、稼働中インストーラープロセス数: {active_installers}）",
+                start.elapsed().as_secs(),
+                candidate.version
+            ));
+        }
+
+        if last_progress_msg.elapsed() >= std::time::Duration::from_secs(5) {
+            let elapsed_s = start.elapsed().as_secs();
+            let frac = (elapsed_s as f32 / 420.0).clamp(0.0, 1.0);
+            let p = 0.80 + frac * 0.18;
+            let cur_txt = installed.clone().unwrap_or_else(|| "確認中".to_string());
+            on_progress(
+                p,
+                format!(
+                    "AMD チップセット インストーラー実行中... 経過 {elapsed_s} 秒（現在の適用版: {cur_txt}）"
+                ),
+            );
+            last_progress_msg = std::time::Instant::now();
+        }
+
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
 }
 
@@ -664,5 +800,43 @@ pub fn install_offline_packages(root: &Path) -> Result<String, String> {
             failures.len(),
             failures.join(" | ")
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amd_chipset_version_satisfied_requires_target_or_newer() {
+        assert!(amd_chipset_version_satisfied(Some("8.12.22.220"), "8.12.22.220"));
+        assert!(amd_chipset_version_satisfied(Some("8.13.1.2"), "8.12.22.220"));
+        assert!(!amd_chipset_version_satisfied(Some("8.11.26.148"), "8.12.22.220"));
+        assert!(!amd_chipset_version_satisfied(None, "8.12.22.220"));
+        assert!(!amd_chipset_version_satisfied(Some(""), "8.12.22.220"));
+    }
+
+    #[test]
+    fn amd_chipset_installer_process_matching_is_specific() {
+        assert!(is_amd_chipset_installer_process(
+            "Setup.exe",
+            "%ProgramFiles(x86)%/AMD/Chipset_Software/Qt_Dependencies/Setup.exe /S"
+        ));
+        assert!(is_amd_chipset_installer_process(
+            "msiexec.exe",
+            "/i %APPDATA%/AMD/Chipset_Software/{GUID}/AMD_Chipset_Drivers.msi /qn"
+        ));
+        assert!(is_amd_chipset_installer_process(
+            "AMD_Chipset_Drivers.exe",
+            ""
+        ));
+        assert!(is_amd_chipset_installer_process(
+            "amd_chipset_software_8.12.22.220.exe",
+            ""
+        ));
+        // Idle Windows Installer service and unrelated setup processes must not match.
+        assert!(!is_amd_chipset_installer_process("msiexec.exe", "/V"));
+        assert!(!is_amd_chipset_installer_process("Setup.exe", "/some/other/setup.exe"));
+        assert!(!is_amd_chipset_installer_process("BurrowDriverUpdater.exe", ""));
     }
 }
