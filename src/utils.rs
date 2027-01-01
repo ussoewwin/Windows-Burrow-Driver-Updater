@@ -1,4 +1,4 @@
-use crate::models::{AppConfig, UpdateHistoryEntry};
+use crate::models::{AppConfig, PendingChipsetInstall, UpdateHistoryEntry};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -229,6 +229,11 @@ pub fn history_path() -> PathBuf {
 }
 
 pub fn load_update_history() -> Vec<UpdateHistoryEntry> {
+    reconcile_pending_chipset_history();
+    load_update_history_raw()
+}
+
+fn load_update_history_raw() -> Vec<UpdateHistoryEntry> {
     let path = history_path();
     if let Ok(data) = std::fs::read_to_string(&path) {
         if let Ok(list) = serde_json::from_str::<Vec<UpdateHistoryEntry>>(&data) {
@@ -236,6 +241,93 @@ pub fn load_update_history() -> Vec<UpdateHistoryEntry> {
         }
     }
     Vec::new()
+}
+
+fn pending_chipset_install_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("BurrowDriverUpdater")
+        .join("pending_chipset_install.json")
+}
+
+pub fn save_pending_chipset_install(p: &PendingChipsetInstall) -> Result<(), String> {
+    let path = pending_chipset_install_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(p).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+pub fn load_pending_chipset_install() -> Option<PendingChipsetInstall> {
+    let data = std::fs::read_to_string(pending_chipset_install_path()).ok()?;
+    serde_json::from_str(&data).ok()
+}
+
+pub fn clear_pending_chipset_install() {
+    let _ = std::fs::remove_file(pending_chipset_install_path());
+}
+
+fn chipset_history_already_recorded(entries: &[UpdateHistoryEntry], installed_ver: &str) -> bool {
+    entries.iter().any(|e| {
+        e.item_name == "AMD Chipset Software"
+            && e.success
+            && compare_versions(&e.new_version, installed_ver)
+                != std::cmp::Ordering::Less
+    })
+}
+
+fn build_reconciled_chipset_entry(
+    pending: &PendingChipsetInstall,
+    installed_ver: &str,
+) -> UpdateHistoryEntry {
+    let now = chrono::Local::now();
+    UpdateHistoryEntry {
+        timestamp: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        date_group: now.format("%Y-%m-%d").to_string(),
+        item_name: "AMD Chipset Software".to_string(),
+        category_icon: "⚙".to_string(),
+        action: crate::models::HistoryAction::Update,
+        old_version: pending.old_version.clone(),
+        new_version: installed_ver.to_string(),
+        source: pending.source_label.clone(),
+        success: true,
+        detail: "AMD チップセットの導入完了を確認して履歴に記録".to_string(),
+    }
+}
+
+/// Finalize an AMD Chipset Software update that completed after its launcher (or
+/// our worker) already exited, using the pre-install version saved before launch
+/// and the actual installed version verified in the registry. Never blocks while
+/// installer processes are still running, and never inserts duplicates.
+fn reconcile_pending_chipset_history() {
+    let Some(pending) = load_pending_chipset_install() else {
+        return;
+    };
+    let Some((installed_ver, _)) = crate::vendor_catalog::installed_amd_chipset_package() else {
+        return;
+    };
+    if !crate::installer::amd_chipset_version_satisfied(
+        Some(&installed_ver),
+        &pending.target_version,
+    ) {
+        return;
+    }
+    let mut sys = sysinfo::System::new_all();
+    if crate::installer::count_running_amd_chipset_installers(&mut sys) > 0 {
+        return;
+    }
+
+    let mut entries = load_update_history_raw();
+    if !chipset_history_already_recorded(&entries, &installed_ver) {
+        entries.insert(0, build_reconciled_chipset_entry(&pending, &installed_ver));
+        entries.truncate(500);
+        if save_update_history(&entries).is_ok() {
+            clear_pending_chipset_install();
+        }
+    } else {
+        clear_pending_chipset_install();
+    }
 }
 
 pub fn save_update_history(entries: &[UpdateHistoryEntry]) -> Result<(), String> {
@@ -278,5 +370,48 @@ pub fn schedule_reboot(delay_secs: u32) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("再起動のスケジュールに失敗しました: {err}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::HistoryAction;
+
+    fn sample_pending() -> PendingChipsetInstall {
+        PendingChipsetInstall {
+            old_version: "8.11.26.148".to_string(),
+            target_version: "8.12.22.220".to_string(),
+            source_label: "AMD 公式".to_string(),
+            started_at: "2027-01-01 20:45:43".to_string(),
+        }
+    }
+
+    #[test]
+    fn reconciled_chipset_entry_preserves_real_old_and_new_versions() {
+        let entry = build_reconciled_chipset_entry(&sample_pending(), "8.12.22.220");
+        assert_eq!(entry.item_name, "AMD Chipset Software");
+        assert_eq!(entry.old_version, "8.11.26.148");
+        assert_eq!(entry.new_version, "8.12.22.220");
+        assert_eq!(entry.source, "AMD 公式");
+        assert_eq!(entry.action, HistoryAction::Update);
+        assert!(entry.success);
+        assert_eq!(entry.category_icon, "⚙");
+    }
+
+    #[test]
+    fn reconciled_chipset_history_dedup_checks_version_and_success() {
+        let entry = build_reconciled_chipset_entry(&sample_pending(), "8.12.22.220");
+        assert!(chipset_history_already_recorded(
+            std::slice::from_ref(&entry),
+            "8.12.22.220"
+        ));
+        assert!(!chipset_history_already_recorded(
+            std::slice::from_ref(&entry),
+            "8.12.23.1"
+        ));
+        let mut failed = entry;
+        failed.success = false;
+        assert!(!chipset_history_already_recorded(&[failed], "8.12.22.220"));
     }
 }

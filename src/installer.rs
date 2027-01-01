@@ -1,5 +1,7 @@
 use crate::catalog::{build_http_client, resolve_catalog_download_urls};
-use crate::models::{AppConfig, DriverInfo, DriverUpdateCandidate, UpdateSource};
+use crate::models::{
+    AppConfig, DriverInfo, DriverUpdateCandidate, PendingChipsetInstall, UpdateSource,
+};
 use crate::utils::{compare_versions, run_hidden_command, run_powershell};
 use std::fs;
 use std::io::{Read, Write};
@@ -329,7 +331,7 @@ where
     ))
 }
 
-fn amd_chipset_version_satisfied(installed: Option<&str>, target: &str) -> bool {
+pub(crate) fn amd_chipset_version_satisfied(installed: Option<&str>, target: &str) -> bool {
     match installed {
         Some(v) if !v.trim().is_empty() => {
             compare_versions(v.trim(), target.trim()) != std::cmp::Ordering::Less
@@ -355,7 +357,7 @@ fn is_amd_chipset_installer_process(name: &str, context: &str) -> bool {
     false
 }
 
-fn count_running_amd_chipset_installers(sys: &mut sysinfo::System) -> usize {
+pub(crate) fn count_running_amd_chipset_installers(sys: &mut sysinfo::System) -> usize {
     sys.refresh_all();
     sys.processes()
         .values()
@@ -389,13 +391,15 @@ where
 {
     // Idempotency / retry check: a previous attempt may have finished after the
     // outer wrapper returned early. Never reinstall if the target is already live.
-    if let Some((ver, _)) = crate::vendor_catalog::installed_amd_chipset_package() {
-        if amd_chipset_version_satisfied(Some(&ver), &candidate.version) {
-            on_progress(1.0, format!("AMD Chipset Software {ver} はインストール済みです"));
-            return Ok(format!(
-                "AMD チップセットソフトウェアは既にバージョン {ver} が適用されています"
-            ));
-        }
+    let current_installed =
+        crate::vendor_catalog::installed_amd_chipset_package().map(|(v, _)| v);
+    if amd_chipset_version_satisfied(current_installed.as_deref(), &candidate.version) {
+        crate::utils::clear_pending_chipset_install();
+        let ver = current_installed.unwrap_or_else(|| candidate.version.clone());
+        on_progress(1.0, format!("AMD Chipset Software {ver} はインストール済みです"));
+        return Ok(format!(
+            "AMD チップセットソフトウェアは既にバージョン {ver} が適用されています"
+        ));
     }
 
     let safe_id: String = candidate
@@ -431,6 +435,19 @@ where
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(crate::utils::CREATE_NO_WINDOW);
     }
+    let lang = crate::i18n::lang_index(&config.language);
+    let pending = PendingChipsetInstall {
+        old_version: current_installed
+            .clone()
+            .unwrap_or_else(|| "不明".to_string()),
+        target_version: candidate.version.clone(),
+        source_label: candidate.source.label(lang),
+        started_at: chrono::Local::now()
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string(),
+    };
+    let _ = crate::utils::save_pending_chipset_install(&pending);
+
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("AMD チップセットインストーラーの起動に失敗しました: {e}"))?;
@@ -468,6 +485,7 @@ where
             let qs = quiet_since.get_or_insert_with(std::time::Instant::now);
             if qs.elapsed() >= quiet_grace {
                 if amd_chipset_version_satisfied(installed.as_deref(), &candidate.version) {
+                    crate::utils::clear_pending_chipset_install();
                     let ver = installed.unwrap_or_else(|| candidate.version.clone());
                     on_progress(
                         1.0,
@@ -477,6 +495,7 @@ where
                         "AMD チップセットソフトウェア {ver} のインストールを確認しました"
                     ));
                 }
+                crate::utils::clear_pending_chipset_install();
                 let code_str = match direct_exit.flatten() {
                     Some(c) => c.to_string(),
                     None => "不明".to_string(),
@@ -491,6 +510,7 @@ where
 
         if start.elapsed() >= timeout {
             if amd_chipset_version_satisfied(installed.as_deref(), &candidate.version) {
+                crate::utils::clear_pending_chipset_install();
                 let ver = installed.unwrap_or_else(|| candidate.version.clone());
                 return Ok(format!(
                     "AMD チップセットソフトウェア {ver} のインストールを確認しました"

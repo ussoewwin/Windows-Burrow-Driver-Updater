@@ -359,6 +359,7 @@ pub fn render_top_titlebar(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
         hist_col,
     );
     if hist_resp.clicked() {
+        app.update_history = utils::load_update_history();
         app.show_history_modal = !app.show_history_modal;
     }
 
@@ -791,6 +792,7 @@ pub fn render_scan_results(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
+                                app.update_history = utils::load_update_history();
                                 app.show_history_modal = true;
                             }
                         });
@@ -867,6 +869,7 @@ pub fn render_scan_results(app: &mut BurrowDriverUpdaterApp, ui: &mut Ui) {
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
+                                        app.update_history = utils::load_update_history();
                                         app.show_history_modal = true;
                                     }
                                 }

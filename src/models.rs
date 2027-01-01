@@ -206,6 +206,14 @@ pub enum HistoryAction {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingChipsetInstall {
+    pub old_version: String,
+    pub target_version: String,
+    pub source_label: String,
+    pub started_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateHistoryEntry {
     pub timestamp: String,
     pub date_group: String,
