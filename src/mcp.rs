@@ -3,7 +3,9 @@ use crate::catalog;
 use crate::driver_scanner;
 use crate::i18n;
 use crate::installer;
-use crate::models::{AppConfig, DriverInfo, DriverStatus};
+use crate::models::{
+    AppConfig, DriverInfo, DriverStatus, GameRuntime, HistoryAction, UpdateHistoryEntry,
+};
 use crate::runtimes;
 use crate::tools;
 use crate::utils;
@@ -97,6 +99,7 @@ pub fn run_elevated_helper(args: &[String]) -> i32 {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
+        validate_tool_arguments(tool, &arguments)?;
         dispatch_tool(tool, &arguments)
     })();
 
@@ -216,7 +219,7 @@ fn initialize_result(params: &Value) -> Value {
             "title": "BurrowDriverUpdater",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "BurrowDriverUpdater MCP server. Inspect with get_status, get_system_summary, scan_drivers, check_driver_updates, list_runtimes, list_backups, list_restore_points, list_ghost_devices, list_error_devices, list_display_modes, check_missing_dlls and check_hvci. Act with install_driver_update, install_runtime, backup/restore/rollback/uninstall tools and the diagnostic repair tools. Operations that change drivers or services require administrator privileges; when the server is not elevated, they are executed through an elevated helper and a Windows UAC prompt appears."
+        "instructions": "BurrowDriverUpdater MCP server. Inspect status/config with get_status (includes ignored IDs), hardware with get_system_summary / scan_drivers / get_driver_details, updates with check_driver_updates (sources: Windows Update, vendor official NVIDIA/AMD GPU plus the AMD Chipset Software package via device_id AMD\\CHIPSET_SOFTWARE\\PACKAGE, and Microsoft Update Catalog including non-AMD chipset System PCI controllers by HWID). Manage ignores with set_driver_ignored and set_ghost_device_ignored. Ghost maintenance: list_ghost_devices (shows active_count and per-device ignored flags), remove_ghost_device, remove_all_ghost_devices (non-ignored only). Diagnostics and repair tools cover error devices, audio, network, display, missing DLLs and HVCI. Backups/restore points and rollback/uninstall are available; uninstall/rollback/backup operations respect INF rules and skip the AMD package row. Offline workflow: export_offline_profile -> download_offline_packages (checks Catalog and vendor official sources, downloads CABs/packages only, does not install) -> install_offline_packages (elevated). Runtimes are listed with list_runtimes and installed with install_runtime via winget. install_driver_update, install_runtime, rollback_driver and uninstall_driver record entries to update_history.json (get_update_history) like the GUI. Read-only tools and config-only/download-only tools work without elevation; operations that change drivers, services, restore points or packages require administrator privileges and run through a UAC-approved --mcp-elevated helper when the server is not elevated."
     })
 }
 
@@ -254,7 +257,7 @@ fn tool_def(
         "annotations": {
             "readOnlyHint": read_only,
             "destructiveHint": destructive,
-            "idempotentHint": false,
+            "idempotentHint": read_only,
             "openWorldHint": true
         }
     })
@@ -278,7 +281,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "scan_drivers",
-            "Enumerate installed PnP device drivers (SetupAPI native scan). Returns installed version, date, provider, INF, device id, hardware ids, signature state and problem code. Optional filters reduce the result size.",
+            "Enumerate installed PnP device drivers (SetupAPI native scan) plus the AMD Chipset Software package row (device_class Chipset, device_id AMD\\CHIPSET_SOFTWARE\\PACKAGE). Returns installed version, date, provider, INF, device id, hardware ids, signature state and problem code. Optional filters reduce the result size.",
             schema(
                 json!({
                     "class_filter": {"type": "string", "description": "Case-insensitive substring match on device class (e.g. Display, Net, MEDIA)."},
@@ -309,7 +312,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "get_driver_details",
-            "Return the full record of one installed device driver by device_id (hardware scan only; does not query updates).",
+            "Return the full record of one installed device driver by device_id (also accepts the AMD Chipset Software package id AMD\\CHIPSET_SOFTWARE\\PACKAGE); hardware scan only, does not query updates.",
             schema(
                 json!({"device_id": {"type": "string", "description": "Device instance id from scan_drivers."}}),
                 &["device_id"],
@@ -319,13 +322,26 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "install_driver_update",
-            "Download and install the pending update for one device (identified by device_id). Refreshes the update candidate first if needed, then installs it using the configured update sources. Requires administrator privileges (UAC prompt when not elevated).",
+            "Download and install the pending update for one device or the AMD Chipset Software package (identified by device_id). Refreshes the update candidate first if needed, then installs it using the configured update sources. Records to update_history.json on success like the GUI and honors auto_restore_point config; never auto-reboots from MCP. Requires administrator privileges (UAC prompt when not elevated).",
             schema(
-                json!({"device_id": {"type": "string", "description": "Device instance id from scan_drivers / check_driver_updates."}}),
+                json!({"device_id": {"type": "string", "description": "Device instance id from scan_drivers / check_driver_updates, or AMD\\CHIPSET_SOFTWARE\\PACKAGE."}}),
                 &["device_id"],
             ),
             false,
             true,
+        ),
+        tool_def(
+            "set_driver_ignored",
+            "Set or clear the ignored state of a driver or package row in config.json (ignored_device_ids), matching the GUI Ignore / Unignore action. Does not query update sources and does not require elevation.",
+            schema(
+                json!({
+                    "device_id": {"type": "string", "description": "Device instance id from scan_drivers (must currently exist)."},
+                    "ignored": {"type": "boolean", "description": "true to exclude from update prompts, false to unignore."}
+                }),
+                &["device_id", "ignored"],
+            ),
+            false,
+            false,
         ),
         tool_def(
             "list_runtimes",
@@ -336,7 +352,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "install_runtime",
-            "Install or update one known runtime via winget. Specify runtime_id (from list_runtimes, e.g. vcredist_x64) or winget_id. Requires administrator privileges.",
+            "Install or update one known runtime via winget. Specify runtime_id (from list_runtimes, e.g. vcredist_x64) or winget_id. Records to update_history.json on success like the GUI. Requires administrator privileges.",
             schema(
                 json!({
                     "runtime_id": {"type": "string", "description": "Runtime id from list_runtimes."},
@@ -443,7 +459,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "list_ghost_devices",
-            "List unplugged/ghost PnP device records (Status Unknown, not present).",
+            "List unplugged/ghost PnP device records (Status Unknown, not present). Returns total count, active_count (non-ignored, matching the GUI tile), ignored_count and a per-device ignored flag for ignored_ghost_device_ids.",
             empty_schema(),
             true,
             false,
@@ -455,6 +471,26 @@ fn tool_definitions() -> Vec<Value> {
                 json!({"instance_id": {"type": "string", "description": "Ghost device instance id."}}),
                 &["instance_id"],
             ),
+            false,
+            true,
+        ),
+        tool_def(
+            "set_ghost_device_ignored",
+            "Set or clear ignored_ghost_device_ids for one unplugged device in config.json, matching the GUI Ignore as Unplugged Device action. Does not delete records and does not require elevation.",
+            schema(
+                json!({
+                    "instance_id": {"type": "string", "description": "Ghost device instance id from list_ghost_devices."},
+                    "ignored": {"type": "boolean", "description": "true to exclude from active unplugged cleanup, false to unignore."}
+                }),
+                &["instance_id", "ignored"],
+            ),
+            false,
+            false,
+        ),
+        tool_def(
+            "remove_all_ghost_devices",
+            "Remove ALL non-ignored ghost PnP device records (pnputil /remove-device), skipping devices in ignored_ghost_device_ids exactly like the GUI Clean All action. Requires administrator privileges.",
+            empty_schema(),
             false,
             true,
         ),
@@ -549,7 +585,7 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "export_offline_profile",
-            "Export a hardware/driver profile JSON for offline driver updating via the Microsoft Update Catalog.",
+            "Export a hardware/driver profile JSON for offline driver updating (includes the AMD Chipset Software package row when installed). Download packages on an online PC with download_offline_packages, then install offline with install_offline_packages.",
             schema(
                 json!({"output_path": {"type": "string", "description": "Optional output JSON path. Defaults to the Exports folder under the app data directory."}}),
                 &[],
@@ -559,12 +595,25 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "import_offline_profile",
-            "Read and summarize an offline hardware profile JSON exported by export_offline_profile.",
+            "Read and summarize an offline hardware profile JSON exported by export_offline_profile. Reads saved JSON only and does not query update sources; use download_offline_packages to check for updates and download packages.",
             schema(
                 json!({"path": {"type": "string", "description": "Path to hardware_profile.json."}}),
                 &["path"],
             ),
             true,
+            false,
+        ),
+        tool_def(
+            "download_offline_packages",
+            "Step 2 of the offline workflow on an online PC: read a hardware profile JSON, check Microsoft Update Catalog and vendor official sources (Windows Update disabled for foreign profiles like the GUI), and download update packages (.cab expanded INF folders and vendor installers) to output_dir without installing them. Does not require elevation.",
+            schema(
+                json!({
+                    "path": {"type": "string", "description": "Path to hardware_profile.json exported by export_offline_profile."},
+                    "output_dir": {"type": "string", "description": "Destination folder for downloaded packages (default: OfflinePackages under download_dir)."}
+                }),
+                &["path"],
+            ),
+            false,
             false,
         ),
         tool_def(
@@ -604,6 +653,7 @@ fn requires_elevation(name: &str) -> bool {
             | "repair_network"
             | "fix_display"
             | "remove_hvci_driver"
+            | "remove_all_ghost_devices"
             | "install_offline_packages"
     )
 }
@@ -715,6 +765,7 @@ fn dispatch_tool(name: &str, args: &Value) -> Result<Value, String> {
         "check_driver_updates" => tool_check_driver_updates(args),
         "get_driver_details" => tool_get_driver_details(args),
         "install_driver_update" => tool_install_driver_update(args),
+        "set_driver_ignored" => tool_set_driver_ignored(args),
         "list_runtimes" => tool_list_runtimes(),
         "install_runtime" => tool_install_runtime(args),
         "get_update_history" => tool_get_update_history(args),
@@ -729,6 +780,8 @@ fn dispatch_tool(name: &str, args: &Value) -> Result<Value, String> {
         "list_restore_points" => tool_list_restore_points(),
         "list_ghost_devices" => tool_list_ghost_devices(),
         "remove_ghost_device" => tool_remove_ghost_device(args),
+        "set_ghost_device_ignored" => tool_set_ghost_device_ignored(args),
+        "remove_all_ghost_devices" => tool_remove_all_ghost_devices(),
         "list_error_devices" => tool_list_error_devices(),
         "repair_error_device" => tool_repair_error_device(args),
         "rescan_pnp_devices" => tool_rescan_pnp_devices(),
@@ -742,6 +795,7 @@ fn dispatch_tool(name: &str, args: &Value) -> Result<Value, String> {
         "export_driver_list" => tool_export_driver_list(args),
         "export_offline_profile" => tool_export_offline_profile(args),
         "import_offline_profile" => tool_import_offline_profile(args),
+        "download_offline_packages" => tool_download_offline_packages(args),
         "install_offline_packages" => tool_install_offline_packages(args),
         _ => Err(format!("Unknown tool: {name}")),
     }
@@ -828,6 +882,11 @@ fn call_elevated_helper(name: &str, args: &Value) -> Result<Value, String> {
 
 fn tool_get_status() -> Result<Value, String> {
     let cfg = utils::load_config();
+    let mut ignored_device_ids: Vec<String> = cfg.ignored_device_ids.iter().cloned().collect();
+    ignored_device_ids.sort();
+    let mut ignored_ghost_device_ids: Vec<String> =
+        cfg.ignored_ghost_device_ids.iter().cloned().collect();
+    ignored_ghost_device_ids.sort();
     Ok(json!({
         "server": SERVER_NAME,
         "version": env!("CARGO_PKG_VERSION"),
@@ -846,7 +905,9 @@ fn tool_get_status() -> Result<Value, String> {
             "download_dir": cfg.download_dir.display().to_string(),
             "ignored_device_count": cfg.ignored_device_ids.len(),
             "ignored_ghost_device_count": cfg.ignored_ghost_device_ids.len(),
-            "skipped_update_count": cfg.skipped_update_ids.len()
+            "skipped_update_count": cfg.skipped_update_ids.len(),
+            "ignored_device_ids": ignored_device_ids,
+            "ignored_ghost_device_ids": ignored_ghost_device_ids
         }
     }))
 }
@@ -974,8 +1035,31 @@ fn tool_list_restore_points() -> Result<Value, String> {
 }
 
 fn tool_list_ghost_devices() -> Result<Value, String> {
+    let cfg = utils::load_config();
     let devices = tools::scan_ghost_devices()?;
-    Ok(json!({"count": devices.len(), "devices": devices}))
+    let count = devices.len();
+    let active_count = devices
+        .iter()
+        .filter(|g| !cfg.ignored_ghost_device_ids.contains(&g.instance_id))
+        .count();
+    let ignored_count = count - active_count;
+    let mut list = Vec::with_capacity(count);
+    for g in &devices {
+        let mut v = serde_json::to_value(g).map_err(|e| e.to_string())?;
+        if let Some(map) = v.as_object_mut() {
+            map.insert(
+                "ignored".to_string(),
+                Value::Bool(cfg.ignored_ghost_device_ids.contains(&g.instance_id)),
+            );
+        }
+        list.push(v);
+    }
+    Ok(json!({
+        "count": count,
+        "active_count": active_count,
+        "ignored_count": ignored_count,
+        "devices": list
+    }))
 }
 
 fn tool_list_error_devices() -> Result<Value, String> {
@@ -1026,10 +1110,84 @@ fn tool_import_offline_profile(args: &Value) -> Result<Value, String> {
 // Action tools
 // ---------------------------------------------------------------------------
 
+fn now_history_stamps() -> (String, String) {
+    let now = chrono::Local::now();
+    (
+        now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        now.format("%Y-%m-%d").to_string(),
+    )
+}
+
+fn build_driver_update_history(
+    driver: &DriverInfo,
+    message: &str,
+    lang: i18n::Lang,
+) -> UpdateHistoryEntry {
+    let (timestamp, date_group) = now_history_stamps();
+    let (new_version, source) = if let Some(u) = &driver.update {
+        (u.version.clone(), u.source.label(lang))
+    } else {
+        (driver.driver_version.clone(), "Windows Update".to_string())
+    };
+    UpdateHistoryEntry {
+        timestamp,
+        date_group,
+        item_name: driver.device_name.clone(),
+        category_icon: driver.category_icon().to_string(),
+        action: HistoryAction::Update,
+        old_version: driver.driver_version.clone(),
+        new_version,
+        source,
+        success: true,
+        detail: message.to_string(),
+    }
+}
+
+fn build_runtime_history(rt: &GameRuntime, message: &str) -> UpdateHistoryEntry {
+    let (timestamp, date_group) = now_history_stamps();
+    UpdateHistoryEntry {
+        timestamp,
+        date_group,
+        item_name: rt.name.clone(),
+        category_icon: "🎮".to_string(),
+        action: HistoryAction::Install,
+        old_version: rt
+            .installed_version
+            .clone()
+            .unwrap_or_else(|| "—".to_string()),
+        new_version: rt.latest_hint.clone(),
+        source: "Winget".to_string(),
+        success: true,
+        detail: message.to_string(),
+    }
+}
+
+fn build_device_action_history(
+    drv: &DriverInfo,
+    action: HistoryAction,
+    new_version: &str,
+    message: &str,
+) -> UpdateHistoryEntry {
+    let (timestamp, date_group) = now_history_stamps();
+    UpdateHistoryEntry {
+        timestamp,
+        date_group,
+        item_name: drv.device_name.clone(),
+        category_icon: drv.category_icon().to_string(),
+        action,
+        old_version: drv.driver_version.clone(),
+        new_version: new_version.to_string(),
+        source: "Local".to_string(),
+        success: true,
+        detail: message.to_string(),
+    }
+}
+
 fn tool_install_driver_update(args: &Value) -> Result<Value, String> {
     require_elevated()?;
     let device_id = require_str(args, "device_id")?;
     let cfg = utils::load_config();
+    let lang = lang_for(&cfg);
     let drivers = driver_scanner::scan_local_drivers(&cfg)?;
     let mut target = drivers
         .into_iter()
@@ -1038,7 +1196,7 @@ fn tool_install_driver_update(args: &Value) -> Result<Value, String> {
     if target.update.is_none() {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut one = vec![target.clone()];
-        catalog::check_updates_for_drivers(&mut one, &cfg, &cancel, lang_for(&cfg), |_, _| {});
+        catalog::check_updates_for_drivers(&mut one, &cfg, &cancel, lang, |_, _| {});
         target = one.remove(0);
     }
     if target.update.is_none() {
@@ -1046,13 +1204,77 @@ fn tool_install_driver_update(args: &Value) -> Result<Value, String> {
             "No update candidate is available for device: {device_id}"
         ));
     }
+    // Match GUI single-device install behavior before running the installer.
+    if cfg.auto_restore_point {
+        let _ = backup::create_system_restore_point(i18n::t(lang, "RestorePointAutoName"));
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     let message = installer::install_driver_update(&target, &cfg, &cancel, |_, _| {})?;
+    let history_recorded =
+        utils::append_update_history(build_driver_update_history(&target, &message, lang)).is_ok();
     Ok(json!({
         "device_id": device_id,
         "device_name": target.device_name,
         "update_version": target.update.as_ref().map(|u| u.version.clone()),
-        "message": message
+        "message": message,
+        "history_recorded": history_recorded
+    }))
+}
+
+fn apply_driver_ignored(cfg: &mut AppConfig, device_id: &str, ignored: bool) {
+    let clean = device_id.trim();
+    cfg.ignored_device_ids
+        .retain(|existing| !existing.eq_ignore_ascii_case(clean));
+    if ignored {
+        cfg.ignored_device_ids.insert(clean.to_string());
+    }
+}
+
+fn apply_ghost_ignored(cfg: &mut AppConfig, instance_id: &str, ignored: bool) {
+    let clean = instance_id.trim();
+    cfg.ignored_ghost_device_ids
+        .retain(|existing| !existing.eq_ignore_ascii_case(clean));
+    if ignored {
+        cfg.ignored_ghost_device_ids.insert(clean.to_string());
+    }
+}
+
+fn tool_set_driver_ignored(args: &Value) -> Result<Value, String> {
+    let device_id = require_str(args, "device_id")?;
+    let ignored = args
+        .get("ignored")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| "Missing required argument: ignored".to_string())?;
+    let mut cfg = utils::load_config();
+    // Validate against scanned devices so typos do not pollute the ignore list.
+    let exists = driver_scanner::scan_local_drivers(&cfg)?
+        .into_iter()
+        .any(|d| d.device_id.eq_ignore_ascii_case(device_id));
+    if !exists {
+        return Err(format!("Device not found: {device_id}"));
+    }
+    apply_driver_ignored(&mut cfg, device_id, ignored);
+    utils::save_config(&cfg)?;
+    Ok(json!({
+        "device_id": device_id,
+        "ignored": ignored,
+        "ignored_device_count": cfg.ignored_device_ids.len()
+    }))
+}
+
+fn tool_set_ghost_device_ignored(args: &Value) -> Result<Value, String> {
+    let instance_id = require_str(args, "instance_id")?;
+    let ignored = args
+        .get("ignored")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| "Missing required argument: ignored".to_string())?;
+    let mut cfg = utils::load_config();
+    apply_ghost_ignored(&mut cfg, instance_id, ignored);
+    utils::save_config(&cfg)?;
+    Ok(json!({
+        "instance_id": instance_id,
+        "ignored": ignored,
+        "ignored_ghost_device_count": cfg.ignored_ghost_device_ids.len()
     }))
 }
 
@@ -1078,11 +1300,13 @@ fn tool_install_runtime(args: &Value) -> Result<Value, String> {
     })?;
     require_elevated()?;
     let message = runtimes::install_or_update_runtime(&target.winget_id)?;
+    let history_recorded = utils::append_update_history(build_runtime_history(&target, &message)).is_ok();
     Ok(json!({
         "runtime_id": target.id,
         "winget_id": target.winget_id,
         "name": target.name,
-        "message": message
+        "message": message,
+        "history_recorded": history_recorded
     }))
 }
 
@@ -1159,7 +1383,14 @@ fn tool_rollback_driver(args: &Value) -> Result<Value, String> {
     let cfg = utils::load_config();
     let drv = find_driver_by_id(device_id)?;
     let message = backup::rollback_device_driver(&drv.device_id, &drv.device_name, &cfg.backup_dir)?;
-    Ok(json!({"device_id": device_id, "device_name": drv.device_name, "message": message}))
+    let history_recorded = utils::append_update_history(build_device_action_history(
+        &drv,
+        HistoryAction::Rollback,
+        "Previous",
+        &message,
+    ))
+    .is_ok();
+    Ok(json!({"device_id": device_id, "device_name": drv.device_name, "message": message, "history_recorded": history_recorded}))
 }
 
 fn tool_uninstall_driver(args: &Value) -> Result<Value, String> {
@@ -1173,7 +1404,14 @@ fn tool_uninstall_driver(args: &Value) -> Result<Value, String> {
         &drv.device_name,
         &cfg.backup_dir,
     )?;
-    Ok(json!({"device_id": device_id, "device_name": drv.device_name, "message": message}))
+    let history_recorded = utils::append_update_history(build_device_action_history(
+        &drv,
+        HistoryAction::Uninstall,
+        "Removed",
+        &message,
+    ))
+    .is_ok();
+    Ok(json!({"device_id": device_id, "device_name": drv.device_name, "message": message, "history_recorded": history_recorded}))
 }
 
 fn tool_create_restore_point(args: &Value) -> Result<Value, String> {
@@ -1188,6 +1426,25 @@ fn tool_remove_ghost_device(args: &Value) -> Result<Value, String> {
     let instance_id = require_str(args, "instance_id")?;
     let message = tools::remove_ghost_device(instance_id)?;
     Ok(json!({"instance_id": instance_id, "message": message}))
+}
+
+fn tool_remove_all_ghost_devices() -> Result<Value, String> {
+    require_elevated()?;
+    let cfg = utils::load_config();
+    let all = tools::scan_ghost_devices()?;
+    let active: Vec<crate::models::GhostDevice> = all
+        .into_iter()
+        .filter(|g| !cfg.ignored_ghost_device_ids.contains(&g.instance_id))
+        .collect();
+    let candidates = active.len();
+    let ignored_skipped = cfg.ignored_ghost_device_ids.len();
+    let (removed, failed) = tools::remove_all_ghost_devices(&active);
+    Ok(json!({
+        "candidates": candidates,
+        "removed": removed,
+        "failed": failed,
+        "ignored_skipped": ignored_skipped
+    }))
 }
 
 fn tool_repair_error_device(args: &Value) -> Result<Value, String> {
@@ -1288,6 +1545,71 @@ fn tool_export_offline_profile(args: &Value) -> Result<Value, String> {
     }))
 }
 
+fn tool_download_offline_packages(args: &Value) -> Result<Value, String> {
+    let raw_path = require_str(args, "path")?;
+    let cfg = utils::load_config();
+    let out_dir = match arg_str(args, "output_dir").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => cfg.download_dir.join("OfflinePackages"),
+    };
+    fs::create_dir_all(&out_dir).map_err(|e| format!("Failed to create output folder: {e}"))?;
+
+    let mut prof = tools::import_offline_profile(Path::new(raw_path))?;
+    let mut offline_cfg = cfg.clone();
+    // Match GUI offline Step 2: local Windows Update does not know foreign hardware.
+    offline_cfg.use_windows_update = false;
+    let cancel = Arc::new(AtomicBool::new(false));
+    catalog::check_updates_for_drivers(
+        &mut prof.drivers,
+        &offline_cfg,
+        &cancel,
+        lang_for(&cfg),
+        |_, _| {},
+    );
+
+    let outdated_count = prof.drivers.iter().filter(|d| d.update.is_some()).count();
+    let mut downloaded_count = 0usize;
+    let mut failed_count = 0usize;
+    let mut items = Vec::new();
+    for d in &prof.drivers {
+        if d.update.is_none() {
+            continue;
+        }
+        let version = d.update.as_ref().map(|u| u.version.clone()).unwrap_or_default();
+        match installer::download_driver_package_only(d, &out_dir, &cancel) {
+            Ok(path) => {
+                downloaded_count += 1;
+                items.push(json!({
+                    "device_name": d.device_name,
+                    "version": version,
+                    "success": true,
+                    "output": path.display().to_string()
+                }));
+            }
+            Err(e) => {
+                failed_count += 1;
+                items.push(json!({
+                    "device_name": d.device_name,
+                    "version": version,
+                    "success": false,
+                    "error": e
+                }));
+            }
+        }
+    }
+
+    Ok(json!({
+        "created_at": prof.created_at,
+        "computer_name": prof.computer_name,
+        "driver_count": prof.drivers.len(),
+        "outdated_count": outdated_count,
+        "downloaded_count": downloaded_count,
+        "failed_count": failed_count,
+        "output_dir": out_dir.display().to_string(),
+        "items": items
+    }))
+}
+
 fn tool_install_offline_packages(args: &Value) -> Result<Value, String> {
     require_elevated()?;
     let folder = require_str(args, "folder")?;
@@ -1313,8 +1635,155 @@ mod tests {
             assert!(d.get("description").and_then(|v| v.as_str()).is_some());
             let schema = d.get("inputSchema").unwrap();
             assert_eq!(schema.get("type").and_then(|v| v.as_str()), Some("object"));
+            let ann = d.get("annotations").unwrap();
+            let ro = ann.get("readOnlyHint").and_then(|v| v.as_bool()).unwrap();
+            assert_eq!(ann.get("idempotentHint").and_then(|v| v.as_bool()), Some(ro));
+            if requires_elevation(name) {
+                assert!(!ro, "elevated tool {name} must not be marked readOnly");
+            }
         }
-        assert!(defs.len() >= 30);
+        assert_eq!(defs.len(), 38);
+    }
+
+    #[test]
+    fn requires_elevation_matches_privileged_tool_set() {
+        let expected: std::collections::HashSet<&str> = [
+            "install_driver_update",
+            "install_runtime",
+            "create_backup",
+            "restore_backup",
+            "backup_single_driver",
+            "rollback_driver",
+            "uninstall_driver",
+            "create_restore_point",
+            "remove_ghost_device",
+            "remove_all_ghost_devices",
+            "repair_error_device",
+            "rescan_pnp_devices",
+            "repair_audio",
+            "repair_network",
+            "fix_display",
+            "remove_hvci_driver",
+            "install_offline_packages",
+        ]
+        .into_iter()
+        .collect();
+        let defs = tool_definitions();
+        let actual: std::collections::HashSet<&str> = defs
+            .iter()
+            .filter_map(|d| d.get("name").and_then(|v| v.as_str()))
+            .filter(|n| requires_elevation(n))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn new_tool_schemas_validate_required_and_typed_args() {
+        assert!(validate_tool_arguments(
+            "set_driver_ignored",
+            &json!({"device_id": "PCI\\X", "ignored": true})
+        )
+        .is_ok());
+        assert!(validate_tool_arguments("set_driver_ignored", &json!({"device_id": "PCI\\X"})).is_err());
+        assert!(validate_tool_arguments(
+            "set_driver_ignored",
+            &json!({"device_id": "PCI\\X", "ignored": "yes"})
+        )
+        .is_err());
+
+        assert!(validate_tool_arguments(
+            "set_ghost_device_ignored",
+            &json!({"instance_id": "USB\\X", "ignored": false})
+        )
+        .is_ok());
+        assert!(validate_tool_arguments("set_ghost_device_ignored", &json!({"ignored": true})).is_err());
+
+        assert!(validate_tool_arguments("remove_all_ghost_devices", &json!({})).is_ok());
+        assert!(validate_tool_arguments("remove_all_ghost_devices", &json!({"all": true})).is_err());
+
+        assert!(validate_tool_arguments("download_offline_packages", &json!({"path": "a.json"})).is_ok());
+        assert!(validate_tool_arguments("download_offline_packages", &json!({})).is_err());
+        assert!(validate_tool_arguments(
+            "download_offline_packages",
+            &json!({"path": "a.json", "output_dir": 123})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn history_builders_match_gui_entry_shapes() {
+        use crate::models::{DriverUpdateCandidate, RuntimeStatus, UpdateSource};
+        let mut drv = DriverInfo {
+            device_name: "Test Device".to_string(),
+            device_class: "System".to_string(),
+            manufacturer: "Intel".to_string(),
+            provider: "Intel".to_string(),
+            driver_version: "10.1.37.5".to_string(),
+            driver_date: "1968/07/17".to_string(),
+            inf_name: "oem1.inf".to_string(),
+            device_id: r"PCI\VEN_8086&DEV_7A8C".to_string(),
+            hardware_ids: vec![r"PCI\VEN_8086&DEV_7A8C".to_string()],
+            is_signed: true,
+            problem_code: 0,
+            status: DriverStatus::Outdated,
+            update: Some(DriverUpdateCandidate {
+                title: "INTEL - System - 10.1.37.7".to_string(),
+                version: "10.1.37.7".to_string(),
+                date: "1968/07/17".to_string(),
+                size_str: "19 KB".to_string(),
+                update_id: "abc".to_string(),
+                source: UpdateSource::MicrosoftCatalog,
+                download_urls: Vec::new(),
+                whql_signed: true,
+                sha256: String::new(),
+            }),
+        };
+        let upd = build_driver_update_history(&drv, "done", 0);
+        assert_eq!(upd.action, HistoryAction::Update);
+        assert_eq!(upd.old_version, "10.1.37.5");
+        assert_eq!(upd.new_version, "10.1.37.7");
+        assert_eq!(upd.source, "MS Update Catalog");
+        assert!(upd.success);
+
+        let rb = build_device_action_history(&drv, HistoryAction::Rollback, "Previous", "rb ok");
+        assert_eq!(rb.action, HistoryAction::Rollback);
+        assert_eq!(rb.new_version, "Previous");
+        assert_eq!(rb.source, "Local");
+
+        drv.update = None;
+        let un = build_device_action_history(&drv, HistoryAction::Uninstall, "Removed", "un ok");
+        assert_eq!(un.action, HistoryAction::Uninstall);
+        assert_eq!(un.new_version, "Removed");
+
+        let rt = GameRuntime {
+            id: "dotnet8_desktop".to_string(),
+            name: "Microsoft .NET 8 Desktop Runtime (x64)".to_string(),
+            winget_id: "Microsoft.DotNet.DesktopRuntime.8".to_string(),
+            category: "Runtime".to_string(),
+            installed_version: None,
+            latest_hint: "8.0.0".to_string(),
+            status: RuntimeStatus::NotInstalled,
+            description: "desc".to_string(),
+        };
+        let rth = build_runtime_history(&rt, "installed");
+        assert_eq!(rth.action, HistoryAction::Install);
+        assert_eq!(rth.old_version, "—");
+        assert_eq!(rth.source, "Winget");
+        assert_eq!(rth.category_icon, "🎮");
+    }
+
+    #[test]
+    fn apply_ignored_helpers_replace_case_duplicates() {
+        let mut cfg = AppConfig::default();
+        apply_driver_ignored(&mut cfg, "PCI\\ven_8086", true);
+        apply_driver_ignored(&mut cfg, "pci\\VEN_8086", true);
+        assert_eq!(cfg.ignored_device_ids.len(), 1);
+        apply_driver_ignored(&mut cfg, "PCI\\VEN_8086", false);
+        assert!(cfg.ignored_device_ids.is_empty());
+
+        apply_ghost_ignored(&mut cfg, "USB\\vid_1234", true);
+        apply_ghost_ignored(&mut cfg, "usb\\VID_1234", false);
+        assert!(cfg.ignored_ghost_device_ids.is_empty());
     }
 
     #[test]

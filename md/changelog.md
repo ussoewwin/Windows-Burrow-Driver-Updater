@@ -4,6 +4,22 @@ All notable changes to **Windows Burrow Driver Updater** will be documented in t
 
 ---
 
+## v1.0.5 (2027-01-01)
+
+Chipset update detection for AMD and other vendors, update-history reliability, and MCP parity with the current GUI.
+
+- **Release Notes**: [v1.0.5 Release Notes](https://github.com/ussoewwin/Windows-Burrow-Driver-Updater/releases/tag/v1.0.5)
+
+### Highlights
+- **AMD Chipset Software Package Updates**: Added a dedicated package entry (`device_class` `Chipset`, `device_id` `AMD\CHIPSET_SOFTWARE\PACKAGE`) comparing the installed `DisplayVersion` in the uninstall registry against AMD's official `VersionInfo.xml`. Downloads are verified against the `MZ` header and the manifest SHA-256, run with `/S`, and tracked until child installer processes finish and the installed version is verified. Updates and background completions are recorded to `update_history.json`.
+- **Non-AMD Chipset HWID Matching**: Intel, VIA, SiS and ASMedia System-class PCI controllers are matched by Hardware ID against Microsoft Update Catalog even when bound to Microsoft generic INFs (`pci.inf` / `machine.inf`), following per-device version comparison. AMD package handling stays separate.
+- **History Modal and Cross-Process Sync**: The history modal reloads from `update_history.json` on open, and history writes read the current file before appending so GUI and MCP processes do not overwrite each other's records.
+- **MCP Surface Expanded to 38 Tools**: Added `set_driver_ignored`, `set_ghost_device_ignored`, `remove_all_ghost_devices` (skips ignored records like the GUI) and `download_offline_packages` (Catalog + vendor official download step between `export_offline_profile` and `install_offline_packages`). MCP `install_driver_update`, `install_runtime`, `rollback_driver` and `uninstall_driver` now write GUI-compatible history entries. `get_status` includes ignored ID arrays and `list_ghost_devices` includes `active_count` and per-device `ignored` flags.
+- **MCP Metadata and Validation Alignment**: Refreshed tool descriptions and `initialize` instructions, aligned `idempotentHint` with `readOnlyHint`, and applied JSON Schema argument validation in the `--mcp-elevated` helper as well. Package bundle rows are excluded from per-device backup/rollback/uninstall/restart actions in the GUI menu and guarded in backup/MCP paths.
+- **Version 1.0.5**: Updated `Cargo.toml` and `app.manifest` to 1.0.5; release binary is `BurrowDriverUpdater.exe`.
+
+---
+
 ## v1.0.4 (2026-12-21)
 
 Built-in Model Context Protocol (MCP) server for agent control.

@@ -339,6 +339,25 @@ pub fn save_update_history(entries: &[UpdateHistoryEntry]) -> Result<(), String>
     std::fs::write(&path, json).map_err(|e| e.to_string())
 }
 
+pub fn prepend_history_entry(
+    entries: &mut Vec<UpdateHistoryEntry>,
+    entry: UpdateHistoryEntry,
+    max_len: usize,
+) {
+    entries.insert(0, entry);
+    if entries.len() > max_len {
+        entries.truncate(max_len);
+    }
+}
+
+/// Append one entry to the on-disk update history, reading the current file
+/// first so GUI and MCP processes do not overwrite each other's entries.
+pub fn append_update_history(entry: UpdateHistoryEntry) -> Result<(), String> {
+    let mut entries = load_update_history();
+    prepend_history_entry(&mut entries, entry, 500);
+    save_update_history(&entries)
+}
+
 pub fn dir_size_bytes(path: &std::path::Path) -> u64 {
     let mut total = 0u64;
     if let Ok(entries) = std::fs::read_dir(path) {
@@ -413,5 +432,30 @@ mod tests {
         let mut failed = entry;
         failed.success = false;
         assert!(!chipset_history_already_recorded(&[failed], "8.12.22.220"));
+    }
+
+    #[test]
+    fn prepend_history_entry_inserts_first_and_caps_length() {
+        let make = |name: &str| UpdateHistoryEntry {
+            timestamp: "2027-01-01 00:00:00".to_string(),
+            date_group: "2027-01-01".to_string(),
+            item_name: name.to_string(),
+            category_icon: "⚙".to_string(),
+            action: HistoryAction::Update,
+            old_version: "1".to_string(),
+            new_version: "2".to_string(),
+            source: "Test".to_string(),
+            success: true,
+            detail: "ok".to_string(),
+        };
+        let mut entries = vec![make("old")];
+        prepend_history_entry(&mut entries, make("new"), 2);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].item_name, "new");
+        assert_eq!(entries[1].item_name, "old");
+        prepend_history_entry(&mut entries, make("newest"), 2);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].item_name, "newest");
+        assert_eq!(entries[1].item_name, "new");
     }
 }

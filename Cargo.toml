@@ -1,6 +1,6 @@
 [package]
 name = "burrowdriverupdater"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2021"
 description = "Ad-free, open-source Windows driver & runtime updater built in Rust"
 license = "MIT"

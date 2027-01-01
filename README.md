@@ -182,7 +182,7 @@ src/
 ├── backup.rs          # pnputil driver backup/restore & native srclient.dll restore points
 ├── tools.rs           # Audio, Network, PnP Error, Ghost, Display, DLL, HVCI & Offline tools
 ├── i18n.rs            # 6-language localization tables
-├── mcp.rs             # Built-in stdio MCP server for agent control (34 tools)
+├── mcp.rs             # Built-in stdio MCP server for agent control (38 tools)
 ├── utils.rs           # Hidden process runner, elevation check, version & date normalization
 └── ui/
     ├── mod.rs         # Application state & async worker event loop
@@ -196,7 +196,7 @@ src/
 
 ### Overview
 
-`BurrowDriverUpdater.exe` includes a built-in **Model Context Protocol (MCP)** server over stdio so agents can inspect and operate the updater programmatically. It exposes 34 tools covering driver scanning, update checks and installation, runtime management, backups and restore points, diagnostics and repair, HVCI checks, exports and offline driver packages. The server runs as a standalone process and reads the same `%LOCALAPPDATA%\BurrowDriverUpdater` configuration and update history as the GUI.
+`BurrowDriverUpdater.exe` includes a built-in **Model Context Protocol (MCP)** server over stdio so agents can inspect and operate the updater programmatically. It exposes 38 tools covering driver scanning, update checks and installation, runtime management, backups and restore points, diagnostics and repair, HVCI checks, exports and offline driver packages. The server runs as a standalone process and reads the same `%LOCALAPPDATA%\BurrowDriverUpdater` configuration and update history as the GUI.
 
 ```text
 BurrowDriverUpdater.exe --mcp
@@ -239,20 +239,21 @@ The server speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `t
 4. Privileged tools such as `install_driver_update` prompt for UAC approval when the server is not elevated (see **Elevation model** below).
 5. Parse `result.content[0].text` as JSON. When `result.isError` is `true`, the text is an error message (for example a missing argument or a device that was not found). Device IDs are matched case-insensitively.
 
-### Available tools (34)
+### Available tools (38)
 
 - **Status & system**: `get_status`, `get_system_summary`
-- **Drivers**: `scan_drivers`, `get_driver_details`, `check_driver_updates`, `install_driver_update`
+- **Drivers**: `scan_drivers`, `get_driver_details`, `check_driver_updates`, `install_driver_update`, `set_driver_ignored`
 - **Runtimes**: `list_runtimes`, `install_runtime`
 - **History & backups**: `get_update_history`, `list_backups`, `create_backup`, `restore_backup`, `delete_backup`, `backup_single_driver`, `rollback_driver`, `uninstall_driver`, `create_restore_point`, `list_restore_points`
-- **Diagnostics & repair**: `list_ghost_devices`, `remove_ghost_device`, `list_error_devices`, `repair_error_device`, `rescan_pnp_devices`, `repair_audio`, `repair_network`, `list_display_modes`, `fix_display`, `check_missing_dlls`, `check_hvci`, `remove_hvci_driver`
-- **Export / offline**: `export_driver_list`, `export_offline_profile`, `import_offline_profile`, `install_offline_packages`
+- **Diagnostics & repair**: `list_ghost_devices`, `remove_ghost_device`, `set_ghost_device_ignored`, `remove_all_ghost_devices`, `list_error_devices`, `repair_error_device`, `rescan_pnp_devices`, `repair_audio`, `repair_network`, `list_display_modes`, `fix_display`, `check_missing_dlls`, `check_hvci`, `remove_hvci_driver`
+- **Export / offline**: `export_driver_list`, `export_offline_profile`, `import_offline_profile`, `download_offline_packages`, `install_offline_packages`
 
 ### Elevation model
 
 - The MCP server itself runs with the privileges of the agent host.
-- Read-only tools (`get_status`, `scan_drivers`, `check_driver_updates`, `list_*`, `check_*`, `get_*`, `import_offline_profile`, `export_*`, `delete_backup`) work without elevation.
+- Read-only tools (`get_status`, `scan_drivers`, `check_driver_updates`, `list_*`, `check_*`, `get_*`, `import_offline_profile`, `export_*`, `delete_backup`) plus config-only ignore tools (`set_driver_ignored`, `set_ghost_device_ignored`) and download-only `download_offline_packages` work without elevation.
 - Tools that change drivers, services, backups, restore points or packages require administrator privileges. When the server is not elevated, it launches `BurrowDriverUpdater.exe --mcp-elevated <request.json> <response.json>` through a UAC prompt (`Start-Process -Verb RunAs -Wait`), waits for the elevated helper to finish, and returns its JSON result. Drivers, services and config are only modified after the user approves the UAC prompt.
+- `install_driver_update`, `install_runtime`, `rollback_driver` and `uninstall_driver` record entries to `update_history.json` on success just like the GUI. Offline packages for a hardware profile follow `export_offline_profile` → `download_offline_packages` (online PC, Catalog + vendor official) → `install_offline_packages` (offline PC, elevated).
 
 ---
 

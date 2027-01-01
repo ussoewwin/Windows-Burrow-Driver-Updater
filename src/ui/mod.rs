@@ -574,11 +574,8 @@ impl BurrowDriverUpdaterApp {
     }
 
     pub fn record_history(&mut self, entry: UpdateHistoryEntry) {
-        self.update_history.insert(0, entry);
-        if self.update_history.len() > 500 {
-            self.update_history.truncate(500);
-        }
-        let _ = utils::save_update_history(&self.update_history);
+        let _ = utils::append_update_history(entry);
+        self.update_history = utils::load_update_history();
     }
 
     pub fn clear_history(&mut self) {
